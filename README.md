@@ -7,7 +7,8 @@ Monitor do contexto e dos limites de uso do Claude Code no Windows. Funciona com
 ## O que faz
 
 - **Origem do chat:** uma pill mostra se o chat roda no Terminal, no App ou no VS Code.
-- **Contexto do chat atual** em %, com tokens no contexto e o total gasto no chat.
+- **Contexto do chat atual** em %, com tokens no contexto e o total gasto no chat. O chat atual é o último que mandou evento de hook (onde você está agora), não o arquivo mexido por último.
+- **GitHub Copilot também** (VS Code e CLI): o chat do Copilot aparece no tanque com o robozinho animado no lugar do Clawd, e recebe o mesmo aviso dos 65%.
 - **Limites da conta:** sessão de 5 horas e semana, com o horário em que cada um renova.
 - **Ritmo da sessão:** leve, moderado ou avançado. No avançado o limite acaba antes de renovar, e o Clawd sua.
 - **Pills do chat:** se ele usou o Obsidian, se o projeto tem Graphify e quais skills foram usadas.
@@ -16,7 +17,7 @@ Monitor do contexto e dos limites de uso do Claude Code no Windows. Funciona com
   - contexto em 65% e 80%;
   - sessão ou semana em 75%;
   - limite renovado.
-- **Aviso pro Claude aos 65%:** o hook manda ele parar, escrever um handoff das pendências e pedir um chat novo.
+- **Aviso pra IA aos 65%:** o hook manda ela parar, escrever um handoff das pendências e pedir um chat novo. Vai como contexto extra no primeiro evento e, no fim da resposta, como um `Stop` bloqueado (uma vez por chat).
 - **Retomar o chat atual quando o limite renovar** (opcional, desligado por padrão): 1 minuto depois do reset, roda `claude --resume <chat> -p ...` em modo `auto`. Acha o `claude` no PATH, no npm ou na extensão da IDE. Só retoma com algum Claude Code aberto (IDE, app ou terminal) e o chat parado há 3 minutos, e grava log em `~/.claude/hooks/logs`.
 - **Ícone animado** na barra de tarefas, com o mesmo humor do Clawd.
 
@@ -25,7 +26,7 @@ Monitor do contexto e dos limites de uso do Claude Code no Windows. Funciona com
 Precisa do **Node.js** no PATH, porque os hooks do Claude Code rodam com `node`.
 
 1. Baixe o `TanqueDoClaude-x.y.z.exe` em [Releases](https://github.com/luizxvk/claude-tank/releases) e abra.
-2. No primeiro uso, o app copia os hooks pra `~/.claude/hooks` e registra `Stop`, `PostToolUse` e `UserPromptSubmit` no `~/.claude/settings.json`, sem duplicar se já existirem.
+2. No primeiro uso, o app copia os hooks pra `~/.claude/hooks` e registra `Stop`, `PostToolUse` e `UserPromptSubmit` no `~/.claude/settings.json`, sem duplicar se já existirem. Pro Copilot, grava `~/.copilot/hooks/tanque-do-claude.json`.
 
 ### Pelo código
 
@@ -36,7 +37,7 @@ npm install
 npm start
 ```
 
-Nesse caso, registre os hooks no `~/.claude/settings.json` com o comando `node "C:/Users/<você>/.claude/hooks/context-alert.js"` nos três eventos.
+Nesse caso, rode `node monitor-app/instalar.js` pra registrar os hooks do Claude Code e do Copilot.
 
 ## Configuração
 
@@ -47,6 +48,8 @@ O arquivo `~/.claude/hooks/tanque-config.json` é criado pelo app e não vai pro
 | `avisarClaude` | Liga o aviso pro Claude aos 65% (padrão `true`). |
 | `vault` | Pasta do vault do Obsidian pros handoffs (`<vault>/projetos/<projeto>/sessoes/`). Sem ela, o handoff vai pra `<projeto>/docs/handoff/`. |
 | `retomar` | Liga a retomada automática do chat atual quando o limite renova. |
+| `janela` | Força a janela de contexto do Claude (ex.: `1000000`). |
+| `janelaCopilot` | Janela do Copilot (padrão `128000`). |
 
 Variáveis de ambiente opcionais:
 
@@ -55,11 +58,11 @@ Variáveis de ambiente opcionais:
 | `CLAUDE_CTX_ALERTS` | `65,80` | Limites de contexto que disparam aviso. |
 | `CLAUDE_USAGE_ALERT` | `75` | % da sessão ou da semana que dispara aviso. |
 | `CLAUDE_CONFIG_DIR` | `~/.claude` | Pasta de dados do Claude Code, se você usa outra. |
-| `CLAUDE_CTX_WINDOW` | automático | Força o tamanho da janela de contexto. Opus 5.x e Fable usam 1M; os outros, 200k. |
+| `CLAUDE_CTX_WINDOW` | automático | Força o tamanho da janela de contexto. No automático, o Opus 5.x e o Fable usam o ponto onde o Claude Code compacta sozinho (aprendido das compactações automáticas; 400k até a primeira), e os outros usam 200k. |
 
 ## Como funciona
 
-- O **contexto** vem do `usage` da última resposta no transcript da sessão (`~/.claude/projects/**.jsonl`).
+- O **contexto** vem do `usage` da última resposta no transcript da sessão (`~/.claude/projects/**.jsonl`). No Copilot o transcript não traz tokens: o % é estimado pelo tamanho do chat desde a última compactação (~4 caracteres por token).
 - Os **limites** vêm do mesmo endpoint que o `/usage` usa, lido com o token que o Claude Code guarda no seu PC. Nada sai da sua máquina além dessa consulta.
 - O **aviso de renovação** é uma tarefa agendada do Windows chamada `Claude limite renovou - <sessao|semana>`.
 

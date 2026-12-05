@@ -5,7 +5,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { app, BrowserWindow, ipcMain, nativeImage } = require('electron');
-const { CLAUDE_DIR, usoDoTranscript, usoDaConta, lerConfig, salvarConfig, agendarRenovacao, LIMITES, LIMITE_USO } = require('../context-alert.js');
+const { CLAUDE_DIR, ESTADO_DIR, sessaoAtual, usoDoCopilot, usoDoTranscript, usoDaConta, lerConfig, salvarConfig, agendarRenovacao, LIMITES, LIMITE_USO } = require('../context-alert.js');
 const Clawd = require('../clawd.js');
 
 const PROJETOS = path.join(CLAUDE_DIR, 'projects');
@@ -64,7 +64,7 @@ function resumoDoChat(arq, mtime) {
     } catch {}
   }
   const graphify = !!cwd && fs.existsSync(path.join(cwd, 'graphify-out', 'graph.json'));
-  const r = { mtime, assunto: titulo || tituloIa || primeira || 'Chat sem título', total, cwd, origem: nomeDaOrigem(origem),
+  const r = { mtime, assunto: titulo || tituloIa || primeira || 'Chat sem título', total, cwd, onde: nomeDaOrigem(origem),
     skills: [...skills], obsidian, graphify, graphifyUsado };
   cacheResumo.set(arq, r);
   return r;
@@ -94,10 +94,48 @@ function sessoes() {
       const r = usoDoTranscript(arq);
       if (!r) continue;
       const nome = proj.name.replace(/^[a-zA-Z]--/, '').split('-').filter(Boolean).pop() || proj.name;
-      lista.push({ id: f.slice(0, 8), sessionId: f.slice(0, -6), arquivo: arq, projeto: nome, mtime, ...r, ...resumoDoChat(arq, mtime) });
+      // "mtime" na tela = ultima mensagem de verdade (o mtime do arquivo engana: varios ficam iguais)
+      lista.push({ origem: 'claude', id: f.slice(0, 8), sessionId: f.slice(0, -6), arquivo: arq, projeto: nome,
+        ...r, ...resumoDoChat(arq, mtime), mtime: r.ultimo || mtime });
     }
   }
-  return lista.sort((a, b) => b.mtime - a.mtime).slice(0, 6);
+  lista.push(...sessoesCopilot());
+  lista.sort((a, b) => b.mtime - a.mtime);
+
+  // chat atual = o ultimo que mandou evento de hook (onde o usuario esta agora);
+  // sem isso, o de mensagem mais recente
+  const atual = sessaoAtual();
+  if (atual && Date.now() - atual.em < RECENTE_MS) {
+    const i = lista.findIndex(s => s.sessionId === atual.sessionId);
+    if (i > 0) lista.unshift(lista.splice(i, 1)[0]);
+  }
+  if (lista[0]) lista[0].atual = true;
+  return lista.slice(0, 6);
+}
+
+// Copilot: as sessoes vem dos hooks dele (o banco do VS Code nao guarda tokens)
+function sessoesCopilot() {
+  let l = {};
+  try { l = JSON.parse(fs.readFileSync(path.join(ESTADO_DIR, 'copilot.json'), 'utf8')); } catch {}
+  const r = [];
+  for (const [id, v] of Object.entries(l)) {
+    if (Date.now() - v.em > RECENTE_MS || !v.transcript || !fs.existsSync(v.transcript)) continue;
+    const u = usoDoCopilot(v.transcript);
+    if (!u) continue;
+    const projeto = path.basename(v.cwd || '') || 'Copilot';
+    r.push({ origem: 'copilot', id: id.slice(0, 8), sessionId: id, arquivo: v.transcript, projeto, ...u,
+      mtime: v.em, assunto: tituloCopilot(v.transcript) || `Copilot em ${projeto}`, total: u.tokens, cwd: v.cwd || '', onde: 'Copilot',
+      skills: [], obsidian: false, graphify: !!v.cwd && fs.existsSync(path.join(v.cwd, 'graphify-out', 'graph.json')), graphifyUsado: false });
+  }
+  return r;
+}
+function tituloCopilot(arq) {
+  // formato do transcript nao e' estavel: tenta achar um titulo ou a primeira mensagem
+  try {
+    const t = fs.readFileSync(arq, 'utf8').slice(0, 200000);
+    const m = t.match(/"(?:customTitle|title)"\s*:\s*"([^"]{3,80})"/) || t.match(/"(?:prompt|text|message)"\s*:\s*"([^"<]{3,60})/);
+    return m ? m[1] : '';
+  } catch { return ''; }
 }
 
 // icone animado da barra de tarefas: o Clawd com o humor do chat atual
@@ -116,7 +154,9 @@ ipcMain.handle('dados', async () => {
   corpo.ritmo = ritmoDaSessao(corpo.uso && corpo.uso.sessao);
   suandoAtual = !!corpo.ritmo && corpo.ritmo.nivel === 'avancado';
   if (corpo.sessoes[0]) humorAtual = Clawd.humor(corpo.sessoes[0].pct);
-  if (corpo.config.retomar) corpo.config = seguirChatAtual(corpo.config, corpo.sessoes[0], corpo.uso);
+  // retomar so vale pro Claude Code (o Copilot nao tem --resume pelo terminal)
+  const claudeAtual = corpo.sessoes.find(s => s.origem === 'claude');
+  if (corpo.config.retomar) corpo.config = seguirChatAtual(corpo.config, claudeAtual, corpo.uso);
   return corpo;
 });
 

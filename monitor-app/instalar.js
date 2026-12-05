@@ -1,5 +1,6 @@
-// Primeiro uso do .exe: copia os hooks pra ~/.claude/hooks e registra no ~/.claude/settings.json.
-// Rodando do codigo (sem empacotar) nao faz nada: os arquivos ja estao no lugar.
+// Primeiro uso do .exe: copia os hooks pra ~/.claude/hooks e registra no ~/.claude/settings.json
+// (Claude Code) e em ~/.copilot/hooks/tanque-do-claude.json (GitHub Copilot no VS Code e no CLI).
+// Rodando do codigo: `node monitor-app/instalar.js` so registra os hooks (Claude + Copilot).
 
 const fs = require('fs');
 const os = require('os');
@@ -7,12 +8,30 @@ const path = require('path');
 
 const ARQUIVOS = ['context-alert.js', 'clawd.js', 'toast.ps1', 'renovou.js', 'renovou.ps1'];
 const EVENTOS = ['Stop', 'PostToolUse', 'UserPromptSubmit'];
+// nomes em PascalCase: o Copilot manda os campos no formato do Claude (session_id, transcript_path)
+const EVENTOS_COPILOT = ['Stop', 'PostToolUse', 'UserPromptSubmit', 'PreCompact'];
 
-function instalar(origem) {
+function registrarCopilot(destino) {
+  const pasta = path.join(process.env.COPILOT_HOME || path.join(os.homedir(), '.copilot'), 'hooks');
+  fs.mkdirSync(pasta, { recursive: true });
+  const script = path.join(destino, 'context-alert.js').replace(/\\/g, '/');
+  const hooks = {};
+  for (const ev of EVENTOS_COPILOT) {
+    hooks[ev] = [{ type: 'command', command: `node "${script}" --copilot --evento=${ev}`, timeoutSec: 10 }];
+  }
+  const arq = path.join(pasta, 'tanque-do-claude.json');
+  const novo = JSON.stringify({ version: 1, hooks }, null, 2);
+  let antigo = '';
+  try { antigo = fs.readFileSync(arq, 'utf8'); } catch {}
+  if (antigo !== novo) fs.writeFileSync(arq, novo);
+  return antigo !== novo;
+}
+
+function instalar(origem, { copiar = true } = {}) {
   const claude = process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude');
   const destino = path.join(claude, 'hooks');
   fs.mkdirSync(destino, { recursive: true });
-  for (const f of ARQUIVOS) fs.writeFileSync(path.join(destino, f), fs.readFileSync(path.join(origem, f)));
+  if (copiar) for (const f of ARQUIVOS) fs.writeFileSync(path.join(destino, f), fs.readFileSync(path.join(origem, f)));
 
   const arqSettings = path.join(claude, 'settings.json');
   let s = {};
@@ -26,7 +45,11 @@ function instalar(origem) {
     if (!ja) { s.hooks[ev].push({ hooks: [{ type: 'command', command: comando, timeout: 10 }] }); mudou = true; }
   }
   if (mudou) fs.writeFileSync(arqSettings, JSON.stringify(s, null, 2));
-  return { destino, registrouHooks: mudou };
+  let copilot = false;
+  try { copilot = registrarCopilot(destino); } catch {}
+  return { destino, registrouHooks: mudou, registrouCopilot: copilot };
 }
 
 module.exports = { instalar };
+
+if (require.main === module) console.log(instalar(path.join(__dirname, '..'), { copiar: process.argv.includes('--copiar') }));

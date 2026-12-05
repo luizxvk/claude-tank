@@ -38,6 +38,17 @@ function usoDoTranscript(arquivo) {
   fs.closeSync(fd);
 
   const linhas = buf.toString('utf8').split('\n');
+  // ultima atividade de verdade (o mtime do arquivo nao serve: varios transcripts ganham o mesmo mtime)
+  let ultimo = 0;
+  for (let i = linhas.length - 1; i >= 0 && !ultimo; i--) {
+    const m = linhas[i].match(/"timestamp":"([^"]+)"/);
+    if (m) ultimo = Date.parse(m[1]) || 0;
+  }
+  const ep = buf.toString('utf8').match(/"entrypoint":"([^"]+)"/);
+  const entrypoint = ep ? ep[1] : '';
+  // compactacao automatica no trecho lido: ensina o tamanho real da janela
+  for (const m of buf.toString('utf8').matchAll(/"trigger":"auto","preTokens":(\d+)/g)) aprenderJanela(Number(m[1]));
+
   for (let i = linhas.length - 1; i >= 0; i--) {
     const l = linhas[i];
     if (!l.includes('"usage"') || !l.includes('"assistant"')) continue;
@@ -48,12 +59,34 @@ function usoDoTranscript(arquivo) {
     const tokens = (u.input_tokens || 0) + (u.cache_read_input_tokens || 0) + (u.cache_creation_input_tokens || 0);
     if (!tokens) continue;
     const modelo = String(j.message.model || '');
-    let janela = JANELA_FIXA;
-    // Opus 5.x / Fable rodam com 1M (sessoes reais passaram de 600k); o resto com 200k
-    if (!janela) janela = (/\[1m\]|opus-5|fable/i.test(modelo) || tokens > 200000) ? 1000000 : 200000;
-    return { tokens, janela, pct: (tokens / janela) * 100, modelo };
+    const janela = janelaDe(modelo, tokens);
+    return { tokens, janela, pct: (tokens / janela) * 100, modelo, ultimo, entrypoint };
   }
   return null;
+}
+
+// Janela util = ate onde o Claude Code deixa o chat crescer antes de compactar sozinho.
+// O Opus 5.x anuncia 1M, mas aqui ele compacta sozinho entre ~300k e ~370k: com 1M o aviso
+// de 65% (650k) nunca chegava. Ordem: CLAUDE_CTX_WINDOW > "janela" no tanque-config >
+// aprendido das compactacoes automaticas > 400k (Opus 5.x/Fable) / 200k (resto).
+const ARQ_JANELA = path.join(ESTADO_DIR, 'janela.json');
+function aprenderJanela(preTokens) {
+  if (!(preTokens > 100000)) return;
+  let j = {};
+  try { j = JSON.parse(fs.readFileSync(ARQ_JANELA, 'utf8')); } catch {}
+  if ((j.maxAuto || 0) >= preTokens) return;
+  try { fs.mkdirSync(ESTADO_DIR, { recursive: true }); fs.writeFileSync(ARQ_JANELA, JSON.stringify({ maxAuto: preTokens })); } catch {}
+}
+function janelaDe(modelo, tokens) {
+  if (JANELA_FIXA) return JANELA_FIXA;
+  const cfg = Number(lerConfig().janela);
+  if (cfg) return cfg;
+  let aprendida = 0;
+  try { aprendida = JSON.parse(fs.readFileSync(ARQ_JANELA, 'utf8')).maxAuto || 0; } catch {}
+  const grande = /\[1m\]|opus-5|fable/i.test(modelo);
+  let janela = !grande ? 200000 : aprendida ? Math.ceil(aprendida / 0.95 / 10000) * 10000 : 400000;
+  if (tokens > janela) janela = 1000000; // passou da janela sem compactar: e' a de 1M mesmo
+  return janela;
 }
 
 // Limites de uso da conta (sessao de 5 h e semana), lidos do mesmo endpoint do /usage.
@@ -130,6 +163,7 @@ Register-ScheduledTask -TaskName 'Claude limite renovou - ${k}' -Action $a -Trig
 }
 
 function toast(titulo, texto) {
+  if (process.env.TANQUE_SEM_TOAST) return; // testes
   spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-ExecutionPolicy', 'Bypass',
     '-File', TOAST_PS1, '-Titulo', titulo, '-Texto', texto], {
     detached: true, stdio: 'ignore', windowsHide: true,
@@ -172,14 +206,24 @@ function main(entrada) {
 
   let dados = {};
   try { dados = JSON.parse(entrada || '{}'); } catch { return null; }
-  if (!dados.transcript_path || !fs.existsSync(dados.transcript_path)) return null;
+  // Claude Code manda snake_case; os hooks do Copilot (VS Code / CLI) mandam camelCase
+  const copilot = ehCopilot();
+  const ev = dados.hook_event_name || dados.hookEventName || EVENTO_ARG;
+  let transcript = dados.transcript_path || dados.transcriptPath;
+  // o PostToolUse do Copilot nao manda o transcript: usa o ultimo visto nessa sessao
+  if (!transcript && copilot) transcript = (lerCopilot()[dados.session_id || dados.sessionId] || {}).transcript;
+  if (!transcript || !fs.existsSync(transcript)) return null;
+  if (copilot && /^(PreCompact|preCompact)$/.test(ev || '')) marcarCompactacao(transcript);
 
-  const r = usoDoTranscript(dados.transcript_path);
+  const r = copilot ? usoDoCopilot(transcript) : usoDoTranscript(transcript);
   if (!r) return null;
 
-  const sessao = dados.session_id || path.basename(dados.transcript_path, '.jsonl');
+  const sessao = dados.session_id || dados.sessionId || path.basename(transcript).replace(/\.jsonl?$/, '');
+  // execucao automatica (claude -p / SDK) nao e' o chat que o usuario esta olhando
+  if (!/^sdk/.test(r.entrypoint || '')) marcarAtual({ origem: copilot ? 'copilot' : 'claude', sessionId: sessao, transcript, cwd: dados.cwd || '', evento: ev });
+
   const estadoArq = path.join(ESTADO_DIR, sessao + '.json');
-  let estado = { avisados: [], handoff: false };
+  let estado = { avisados: [], handoff: false, parou: false };
   try {
     const e = JSON.parse(fs.readFileSync(estadoArq, 'utf8'));
     estado = Array.isArray(e) ? { avisados: e, handoff: false } : { ...estado, ...e };
@@ -187,27 +231,34 @@ function main(entrada) {
 
   // depois de um /compact o % cai: libera os avisos acima do valor atual
   estado.avisados = estado.avisados.filter(l => l <= r.pct);
-  if (r.pct < LIMITES[0]) estado.handoff = false;
+  if (r.pct < LIMITES[0]) { estado.handoff = false; estado.parou = false; }
 
   const novo = LIMITES.filter(l => r.pct >= l && !estado.avisados.includes(l)).pop();
   if (novo !== undefined) {
     const projeto = path.basename(dados.cwd || '');
     toast(
-      `Claude Code: contexto em ${Math.round(r.pct)}%`,
+      `${copilot ? 'Copilot' : 'Claude Code'}: contexto em ${Math.round(r.pct)}%`,
       `${projeto ? projeto + ' - ' : ''}${Math.round(r.tokens / 1000)}k de ${r.janela / 1000}k tokens. Feche este chat e comece um novo.`
     );
     estado.avisados.push(...LIMITES.filter(l => r.pct >= l && !estado.avisados.includes(l)));
   }
 
-  // instrucao pro Claude: uma vez por sessao, no primeiro evento depois de passar dos 65%
+  // instrucao pra IA depois de passar dos 65%: aviso no primeiro evento (contexto extra) e,
+  // no fim da resposta, um Stop bloqueado: ela nao encerra sem fazer o handoff.
   let saida = null;
-  if (r.pct >= LIMITES[0] && !estado.handoff && lerConfig().avisarClaude) {
-    const ev = dados.hook_event_name;
+  if (r.pct >= LIMITES[0] && lerConfig().avisarClaude) {
     const texto = instrucaoHandoff(r, dados.cwd);
-    if (ev === 'Stop') {
-      if (!dados.stop_hook_active) { saida = { decision: 'block', reason: texto }; estado.handoff = true; }
-    } else if (ev === 'PostToolUse' || ev === 'UserPromptSubmit') {
+    const parado = dados.stop_hook_active || dados.stopHookActive;
+    if (/^(Stop|agentStop)$/.test(ev || '')) {
+      if (!estado.parou && !parado) {
+        saida = { decision: 'block', reason: texto };
+        // Copilot: o harness novo le no topo; o antigo (Local) le dentro do hookSpecificOutput
+        if (copilot) saida.hookSpecificOutput = { hookEventName: 'Stop', decision: 'block', reason: texto };
+        estado.parou = true; estado.handoff = true;
+      }
+    } else if (!estado.handoff && /^(PostToolUse|UserPromptSubmit|postToolUse|userPromptSubmitted)$/.test(ev || '')) {
       saida = { hookSpecificOutput: { hookEventName: ev, additionalContext: texto } };
+      if (copilot) saida.additionalContext = texto;
       estado.handoff = true;
     }
   }
@@ -217,12 +268,59 @@ function main(entrada) {
   return saida;
 }
 
-module.exports = { CLAUDE_DIR, usoDoTranscript, usoDaConta, avisarLimites, agendarRenovacao, toast, lerConfig, salvarConfig, LIMITES, LIMITE_USO };
+// Sessao ativa = a ultima que mandou evento de hook (o usuario esta nela agora).
+const ARQ_ATUAL = path.join(ESTADO_DIR, 'atual.json');
+function marcarAtual(info) {
+  try {
+    fs.mkdirSync(ESTADO_DIR, { recursive: true });
+    fs.writeFileSync(ARQ_ATUAL, JSON.stringify({ ...info, em: Date.now() }));
+    if (info.origem === 'copilot') { // o app lista as sessoes do Copilot por aqui
+      const arq = path.join(ESTADO_DIR, 'copilot.json');
+      let l = {};
+      try { l = JSON.parse(fs.readFileSync(arq, 'utf8')); } catch {}
+      l[info.sessionId] = { ...info, em: Date.now() };
+      for (const [k, v] of Object.entries(l)) if (Date.now() - v.em > 24 * 3600e3) delete l[k];
+      fs.writeFileSync(arq, JSON.stringify(l));
+    }
+  } catch {}
+}
+function sessaoAtual() {
+  try { return JSON.parse(fs.readFileSync(ARQ_ATUAL, 'utf8')); } catch { return null; }
+}
+
+// ---- GitHub Copilot (VS Code e CLI) ----
+// Registrado em ~/.copilot/hooks/tanque-do-claude.json com "--copilot" no comando.
+// O transcript do Copilot nao traz tokens: estima ~4 caracteres por token desde a ultima
+// compactacao (evento PreCompact). Janela: "janelaCopilot" no tanque-config, padrao 128k.
+const EVENTO_ARG = (process.argv.find(a => a.startsWith('--evento=')) || '').slice(9);
+function ehCopilot() { return process.argv.includes('--copilot'); }
+function lerCopilot() {
+  try { return JSON.parse(fs.readFileSync(path.join(ESTADO_DIR, 'copilot.json'), 'utf8')); } catch { return {}; }
+}
+const ARQ_COMPACT = path.join(ESTADO_DIR, 'copilot-compactacao.json');
+function marcarCompactacao(transcript) {
+  let c = {};
+  try { c = JSON.parse(fs.readFileSync(ARQ_COMPACT, 'utf8')); } catch {}
+  c[transcript] = fs.statSync(transcript).size;
+  try { fs.mkdirSync(ESTADO_DIR, { recursive: true }); fs.writeFileSync(ARQ_COMPACT, JSON.stringify(c)); } catch {}
+}
+function usoDoCopilot(transcript) {
+  let base = 0;
+  try { base = JSON.parse(fs.readFileSync(ARQ_COMPACT, 'utf8'))[transcript] || 0; } catch {}
+  const st = fs.statSync(transcript);
+  if (st.size < base) base = 0; // transcript novo/reescrito
+  const tokens = Math.round((st.size - base) / 4);
+  if (!tokens) return null;
+  const janela = Number(lerConfig().janelaCopilot) || 128000;
+  return { tokens, janela, pct: (tokens / janela) * 100, modelo: 'copilot', ultimo: st.mtimeMs, estimado: true };
+}
+
+module.exports = { CLAUDE_DIR, ESTADO_DIR, sessaoAtual, ehCopilot, usoDoCopilot, usoDoTranscript, usoDaConta, avisarLimites, agendarRenovacao, toast, lerConfig, salvarConfig, LIMITES, LIMITE_USO };
 
 let entrada = '';
 if (require.main !== module) {
   // importado pelo app (monitor-app/main.js)
-} else if (process.stdin.isTTY || process.argv[2]) {
+} else if (process.stdin.isTTY || /^--(test|status)$/.test(process.argv[2] || '')) {
   main('');
 } else {
   process.stdin.on('data', c => (entrada += c));
