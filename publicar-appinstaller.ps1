@@ -54,6 +54,17 @@ if ($LASTEXITCODE -ne 0) { throw "Falha no upload do .appinstaller" }
 wrangler.cmd r2 object put "$bucket/FokusStudios.cer" --file "$cerPath" --content-type "application/pkix-cert" --remote
 if ($LASTEXITCODE -ne 0) { throw "Falha no upload do .cer" }
 
-Write-Host '4/4 Publicado com sucesso!' -ForegroundColor Green
+Write-Host '4/5 Criando/atualizando Release no GitHub (luizxvk/claude-tank)...' -ForegroundColor Cyan
+$tag = "v$ver"
+$existe = gh release view $tag --repo luizxvk/claude-tank 2>$null
+if ($LASTEXITCODE -eq 0) {
+    gh release upload $tag $installerPath $appxPath $cerPath --repo luizxvk/claude-tank --clobber
+} else {
+    gh release create $tag $installerPath $appxPath $cerPath --repo luizxvk/claude-tank --title "Tanque do Claude $ver" --generate-notes --latest
+}
+if ($LASTEXITCODE -ne 0) { throw "Falha ao publicar release $tag no GitHub" }
+
+Write-Host '5/5 Publicado no Cloudflare R2 e GitHub Releases com sucesso!' -ForegroundColor Green
 Write-Host "AppInstaller URL: $baseUrl/TanqueDoClaude.appinstaller" -ForegroundColor Yellow
+Write-Host "GitHub Release: https://github.com/luizxvk/claude-tank/releases/tag/$tag" -ForegroundColor Yellow
 Write-Host "Certificado (.cer): $baseUrl/FokusStudios.cer" -ForegroundColor DarkGray
