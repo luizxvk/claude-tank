@@ -17,8 +17,8 @@ const JANELA_FIXA = Number(process.env.CLAUDE_CTX_WINDOW) || 0; // 0 = automatic
 // pasta de dados do Claude Code: a mesma pro CLI, app desktop e extensoes de IDE
 const CLAUDE_DIR = process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude');
 const ESTADO_DIR = path.join(os.tmpdir(), 'claude-context-alert');
-// os hooks moram em ~/.claude/hooks; dentro do .exe (app.asar) aponta pra la' tambem
-const BASE = __dirname.includes('app.asar') ? path.join(os.homedir(), '.claude', 'hooks') : __dirname;
+// os hooks moram em ~/.claude/hooks; dentro do .exe (app.asar) ou MSIX (WindowsApps) aponta pra la' tambem
+const BASE = /app\.asar|WindowsApps/i.test(__dirname) ? path.join(os.homedir(), '.claude', 'hooks') : __dirname;
 const CONFIG = path.join(BASE, 'tanque-config.json');
 const TOAST_PS1 = path.join(BASE, 'toast.ps1');
 
