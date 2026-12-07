@@ -56,7 +56,7 @@ if ($LASTEXITCODE -ne 0) { throw "Falha no upload do .cer" }
 
 Write-Host '4/5 Criando/atualizando Release no GitHub (luizxvk/claude-tank)...' -ForegroundColor Cyan
 $tag = "v$ver"
-$existe = gh release view $tag --repo luizxvk/claude-tank 2>$null
+cmd /c "gh release view $tag --repo luizxvk/claude-tank >nul 2>&1"
 if ($LASTEXITCODE -eq 0) {
     gh release upload $tag $installerPath $appxPath $cerPath --repo luizxvk/claude-tank --clobber
 } else {

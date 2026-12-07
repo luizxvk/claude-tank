@@ -38,6 +38,41 @@ imgs.forEach((img, i) => {
   cab.writeUInt32LE(img.length, e + 8); cab.writeUInt32LE(off, e + 12);
   off += img.length;
 });
+function pngRect(w, h) {
+  const tam = Math.min(w, h);
+  const bgra = Clawd.bitmap('feliz', 0, tam);
+  const ox = Math.floor((w - tam) / 2), oy = Math.floor((h - tam) / 2);
+  const linhas = Buffer.alloc(h * (w * 4 + 1));
+  for (let y = 0; y < h; y++) {
+    linhas[y * (w * 4 + 1)] = 0;
+    const sy = y - oy;
+    if (sy < 0 || sy >= tam) continue;
+    for (let x = 0; x < w; x++) {
+      const sx = x - ox;
+      if (sx < 0 || sx >= tam) continue;
+      const i = (sy * tam + sx) * 4, o = y * (w * 4 + 1) + 1 + x * 4;
+      linhas[o] = bgra[i + 2]; linhas[o + 1] = bgra[i + 1]; linhas[o + 2] = bgra[i]; linhas[o + 3] = bgra[i + 3];
+    }
+  }
+  const bloco = (tipo, dados) => {
+    const t = Buffer.concat([Buffer.from(tipo), dados]);
+    const len = Buffer.alloc(4); len.writeUInt32BE(dados.length);
+    const crc = Buffer.alloc(4); crc.writeUInt32BE(zlib.crc32(t));
+    return Buffer.concat([len, t, crc]);
+  };
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(w, 0); ihdr.writeUInt32BE(h, 4); ihdr[8] = 8; ihdr[9] = 6;
+  return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), bloco('IHDR', ihdr),
+    bloco('IDAT', zlib.deflateSync(linhas)), bloco('IEND', Buffer.alloc(0))]);
+}
+
 fs.writeFileSync(path.join(__dirname, 'clawd.ico'), Buffer.concat([cab, ...imgs]));
 fs.writeFileSync(path.join(__dirname, 'clawd.png'), imgs[3]);
-console.log('clawd.ico gerado');
+
+const appxDir = path.join(__dirname, '..', 'build', 'appx');
+fs.mkdirSync(appxDir, { recursive: true });
+fs.writeFileSync(path.join(appxDir, 'StoreLogo.png'), pngRect(50, 50));
+fs.writeFileSync(path.join(appxDir, 'Square44x44Logo.png'), pngRect(44, 44));
+fs.writeFileSync(path.join(appxDir, 'Square150x150Logo.png'), pngRect(150, 150));
+fs.writeFileSync(path.join(appxDir, 'Wide310x150Logo.png'), pngRect(310, 150));
+console.log('clawd.ico e icones build/appx gerados');
