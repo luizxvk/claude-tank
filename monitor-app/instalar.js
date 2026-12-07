@@ -12,7 +12,8 @@ const EVENTOS = ['Stop', 'PostToolUse', 'UserPromptSubmit'];
 const EVENTOS_COPILOT = ['Stop', 'PostToolUse', 'UserPromptSubmit', 'PreCompact'];
 
 function registrarCopilot(destino) {
-  const pasta = path.join(process.env.COPILOT_HOME || path.join(os.homedir(), '.copilot'), 'hooks');
+  const copilotHome = process.env.COPILOT_HOME || path.join(os.homedir(), '.copilot');
+  const pasta = path.join(copilotHome, 'hooks');
   fs.mkdirSync(pasta, { recursive: true });
   const script = path.join(destino, 'context-alert.js').replace(/\\/g, '/');
   const hooks = {};
@@ -24,6 +25,16 @@ function registrarCopilot(destino) {
   let antigo = '';
   try { antigo = fs.readFileSync(arq, 'utf8'); } catch {}
   if (antigo !== novo) fs.writeFileSync(arq, novo);
+
+  // Espelha ~/.claude/skills em ~/.copilot/skills (junction) para o Copilot carregar as skills do Claude
+  try {
+    const claudeSkills = path.join(process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'), 'skills');
+    const copilotSkills = path.join(copilotHome, 'skills');
+    if (fs.existsSync(claudeSkills) && !fs.existsSync(copilotSkills)) {
+      fs.symlinkSync(claudeSkills, copilotSkills, 'junction');
+    }
+  } catch {}
+
   return antigo !== novo;
 }
 

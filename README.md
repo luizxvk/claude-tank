@@ -6,38 +6,50 @@ Monitor do contexto e dos limites de uso do Claude Code no Windows. Funciona com
 
 ## O que faz
 
-- **Origem do chat:** uma pill mostra se o chat roda no Terminal, no App ou no VS Code.
-- **Contexto do chat atual** em %, com tokens no contexto e o total gasto no chat. O chat atual é o último que mandou evento de hook (onde você está agora), não o arquivo mexido por último.
-- **GitHub Copilot também** (VS Code e CLI): o chat do Copilot aparece no tanque com o robozinho animado no lugar do Clawd, e recebe o mesmo aviso dos 65%.
-- **Limites da conta:** sessão de 5 horas e semana, com o horário em que cada um renova.
-- **Ritmo da sessão:** leve, moderado ou avançado. No avançado o limite acaba antes de renovar, e o Clawd sua.
-- **Pills do chat:** se ele usou o Obsidian, se o projeto tem Graphify e quais skills foram usadas.
-- **Dicas** de economia de token e de uso do Claude Code, escolhidas pelo momento do chat.
+- **Origem do chat:** uma pill mostra se o chat roda no Terminal, no App, no VS Code ou no GitHub Copilot.
+- **Contexto do chat atual** em %, com tokens reais no contexto e o total gasto no chat. O chat atual é o último que mandou evento de hook (onde você está agora), não o arquivo mexido por último.
+- **GitHub Copilot completo** (VS Code e CLI):
+  - **Logo oficial do Copilot animada** (boia, pisca, olha pros lados, sua em alerta e treme no perigo) e paleta visual roxo/azul aplicada automaticamente nos banners, dicas e toggles quando o chat ativo é do Copilot.
+  - **Tokens e janela reais** lidos diretamente de `session.usage_record` (`inputTokens` / `maxPromptTokens`) no `events.jsonl`.
+  - **Créditos Copilot Business** em tempo real via `gh api /copilot_internal/user` (mostra créditos gastos, total do plano, restantes e data de renovação no lugar dos medidores do Claude).
+  - **Skills, Obsidian e Graphify** detectados automaticamente nas chamadas de ferramentas do Copilot.
+  - **Dicas próprias do Copilot** focadas em economizar créditos e melhorar o fluxo.
+- **Limites da conta (Claude):** sessão de 5 horas e semana, com o horário em que cada um renova e cálculo de ritmo (leve, moderado ou avançado).
+- **Configurações no app:**
+  - **Aparência:** `Auto`, `Claro` ou `Escuro` (sincroniza também a barra de título do Windows).
+  - **Avisar Claude / Copilot de contexto alto** (aos 65%, com handoff).
+  - **Iniciar com o Windows** (`openAtLogin`).
+  - **Fechar minimiza pra bandeja** (mantém o ícone animado perto do relógio com menu *Abrir / Sair*).
 - **Avisos do Windows,** mesmo com o app fechado:
   - contexto em 65% e 80%;
   - sessão ou semana em 75%;
   - limite renovado.
-- **Aviso pra IA aos 65%:** o hook manda ela parar, escrever um handoff das pendências e pedir um chat novo. Vai como contexto extra no primeiro evento e, no fim da resposta, como um `Stop` bloqueado (uma vez por chat).
-- **Retomar o chat atual quando o limite renovar** (opcional, desligado por padrão): 1 minuto depois do reset, roda `claude --resume <chat> -p ...` em modo `auto`. Acha o `claude` no PATH, no npm ou na extensão da IDE. Só retoma com algum Claude Code aberto (IDE, app ou terminal) e o chat parado há 3 minutos, e grava log em `~/.claude/hooks/logs`.
-- **Ícone animado** na barra de tarefas, com o mesmo humor do Clawd.
+- **Retomar o chat atual quando o limite renovar** (opcional, Claude Code): 1 minuto depois do reset, roda `claude --resume <chat> -p ...` em modo `auto`.
+- **Ícone animado** na barra de tarefas e na bandeja do sistema, com o mesmo humor do Clawd.
 
 ## Instalar
 
-Precisa do **Node.js** no PATH, porque os hooks do Claude Code rodam com `node`.
+Precisa do **Node.js** no PATH, porque os hooks rodam com `node`. Para exibir créditos do Copilot Business, precisa do [GitHub CLI (`gh`)](https://cli.github.com) autenticado.
 
-1. Baixe o `TanqueDoClaude-x.y.z.exe` em [Releases](https://github.com/luizxvk/claude-tank/releases) e abra.
-2. No primeiro uso, o app copia os hooks pra `~/.claude/hooks` e registra `Stop`, `PostToolUse` e `UserPromptSubmit` no `~/.claude/settings.json`, sem duplicar se já existirem. Pro Copilot, grava `~/.copilot/hooks/tanque-do-claude.json`.
+### Instalador nativo do Windows (`.appinstaller` / MSIX via Cloudflare R2) — recomendado
 
-### Pelo código
+1. Na 1ª vez no PC, baixe e instale o certificado público `FokusStudios.cer` em **Máquina Local → Autoridades de Certificação Raiz Confiáveis**.
+2. Abra `TanqueDoClaude.appinstaller` (hospedado no Cloudflare R2) e clique em **Instalar** no Instalador de Aplicativo do Windows.
+3. Atualizações futuras são baixadas automaticamente ao abrir o app.
+
+### Portátil (`.exe`) ou local pelo código
+
+- Portátil: baixe `TanqueDoClaude-x.y.z.exe` em [Releases](https://github.com/luizxvk/claude-tank/releases) e abra.
+- Pelo código (instalação local sem `.exe` portátil):
 
 ```sh
-git clone https://github.com/luizxvk/claude-tank.git %USERPROFILE%\.claude\hooks
-cd %USERPROFILE%\.claude\hooks
+git clone https://github.com/luizxvk/claude-tank.git
+cd claude-tank
 npm install
-npm start
+npm run install-app
 ```
 
-Nesse caso, rode `node monitor-app/instalar.js` pra registrar os hooks do Claude Code e do Copilot.
+No primeiro uso (ou via `node monitor-app/instalar.js --copiar`), os hooks são copiados pra `~/.claude/hooks` e registrados em `~/.claude/settings.json` (Claude Code) e `~/.copilot/hooks/tanque-do-claude.json` (Copilot).
 
 ## Configuração
 
@@ -45,11 +57,14 @@ O arquivo `~/.claude/hooks/tanque-config.json` é criado pelo app e não vai pro
 
 | Chave | O que faz |
 | - | - |
-| `avisarClaude` | Liga o aviso pro Claude aos 65% (padrão `true`). |
+| `avisarClaude` | Liga o aviso pro Claude/Copilot aos 65% (padrão `true`). |
+| `tema` | Aparência do app: `'sistema'`, `'claro'` ou `'escuro'` (padrão `'sistema'`). |
+| `iniciarComWindows` | Abre o Tanque do Claude automaticamente ao iniciar o Windows (padrão `false`). |
+| `fecharMinimiza` | Ao clicar no `X`, minimiza pra bandeja do sistema em vez de encerrar (padrão `false`). |
 | `vault` | Pasta do vault do Obsidian pros handoffs (`<vault>/projetos/<projeto>/sessoes/`). Sem ela, o handoff vai pra `<projeto>/docs/handoff/`. |
-| `retomar` | Liga a retomada automática do chat atual quando o limite renova. |
+| `retomar` | Liga a retomada automática do chat atual quando o limite renova (Claude Code). |
 | `janela` | Força a janela de contexto do Claude (ex.: `1000000`). |
-| `janelaCopilot` | Janela do Copilot (padrão `128000`). |
+| `janelaCopilot` | Sobrescreve a janela do Copilot (padrão: lê `maxPromptTokens` real do `events.jsonl`, fallback `128000`). |
 
 Variáveis de ambiente opcionais:
 
@@ -62,34 +77,35 @@ Variáveis de ambiente opcionais:
 
 ## Como funciona
 
-- O **contexto** vem do `usage` da última resposta no transcript da sessão (`~/.claude/projects/**.jsonl`). No Copilot o transcript não traz tokens: o % é estimado pelo tamanho do chat desde a última compactação (~4 caracteres por token).
-- Os **limites** vêm do mesmo endpoint que o `/usage` usa, lido com o token que o Claude Code guarda no seu PC. Nada sai da sua máquina além dessa consulta.
-- O **aviso de renovação** é uma tarefa agendada do Windows chamada `Claude limite renovou - <sessao|semana>`.
+- **Contexto (Claude):** vem do `usage` da última resposta no transcript da sessão (`~/.claude/projects/**.jsonl`).
+- **Contexto (Copilot):** vem do último `session.usage_record` (`inputTokens` e `maxPromptTokens`) no `events.jsonl` da sessão.
+- **Limites (Claude):** vêm do mesmo endpoint que o `/usage` usa, lido com o token local do Claude Code.
+- **Créditos (Copilot Business):** vêm de `gh api /copilot_internal/user` (`quota_snapshots.premium_interactions`), com cache de 60 s.
+- **Aviso de renovação:** tarefa agendada do Windows chamada `Claude limite renovou - <sessao|semana>`.
 
-## Como o release é feito
+## Como publicar novas versões
 
-O `.exe` da página de [Releases](https://github.com/luizxvk/claude-tank/releases) é um app portátil (não precisa instalar) gerado assim:
-
-1. Suba a `version` no `package.json` (ex.: `1.0.0` → `1.0.1`).
-2. `npm install` (só na primeira vez) e `npm run dist`. O `electron-builder` empacota o app Electron e os hooks e grava `dist/TanqueDoClaude-<versão>.exe`.
-3. Commit e push das mudanças:
+1. Suba a `version` no `package.json` (ex.: `1.3.0` → `1.3.1`).
+2. Para publicar o `.appx` assinado + `TanqueDoClaude.appinstaller` no Cloudflare R2 (auto-update):
    ```sh
-   git add -A && git commit -m "Tanque do Claude <versão>" && git push
+   npm run publish-r2
    ```
-4. Publique o release com o `.exe` anexado (precisa do [GitHub CLI](https://cli.github.com)):
+3. Para instalar/atualizar só localmente na máquina:
    ```sh
-   gh release create v<versão> dist/TanqueDoClaude-<versão>.exe --title "Tanque do Claude <versão>" --notes "O que mudou"
+   npm run install-app
    ```
-
-A pasta `dist/` não vai pro git; o `.exe` só existe como anexo do release.
-
-**O que o `.exe` faz no primeiro uso:** copia `context-alert.js`, `clawd.js`, `renovou.js`, `renovou.ps1`, `toast.ps1` e `context-monitor.html` pra `~/.claude/hooks` e registra os três hooks no `~/.claude/settings.json`. Depois disso, os avisos funcionam mesmo com o app fechado.
+4. Para gerar o `.exe` portátil (Releases do GitHub):
+   ```sh
+   npm run dist
+   ```
 
 ## Desenvolvimento
 
 ```sh
 npm start                  # abre o app
 npm run icone              # regera clawd.ico / clawd.png a partir do desenho
+npm run install-app        # compila e instala localmente em AppData\Local\Programs\TanqueDoClaude
+npm run publish-r2         # compila .appx assinado, gera .appinstaller e publica no Cloudflare R2
 npm run dist               # gera dist/TanqueDoClaude-<versão>.exe
 node context-alert.js --test           # dispara um aviso de teste
 node renovou.js sessao --seco          # mostra o que a retomada faria, sem rodar o Claude

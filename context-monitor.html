@@ -8,7 +8,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Lora:wght@500;600&display=swap" rel="stylesheet">
 <style>
-  /* tema do Claude: creme + laranja Clawd; escuro segue o Windows */
+  /* tema do Claude: creme + laranja Clawd; escuro segue o Windows ou preferencia do app */
   :root {
     --fundo: #faf9f5;
     --superficie: #f0eee6;
@@ -16,13 +16,14 @@
     --apagado: #73726c;
     --borda: #dedcd1;
     --laranja: #d97757;
+    --copilot: #8957e5;
     --liquido: #6a9bcc;
     --alerta: #c6913e;
     --perigo: #bf4d43;
     --vidro: #ffffff;
   }
   @media (prefers-color-scheme: dark) {
-    :root {
+    :root:not([data-tema="claro"]) {
       --fundo: #262624;
       --superficie: #30302e;
       --tinta: #faf9f5;
@@ -31,11 +32,26 @@
       --vidro: #1f1e1d;
     }
   }
+  :root[data-tema="escuro"] {
+    --fundo: #262624;
+    --superficie: #30302e;
+    --tinta: #faf9f5;
+    --apagado: #a6a39a;
+    --borda: #45443f;
+    --vidro: #1f1e1d;
+  }
+  /* quando o chat ativo e' do Copilot, toda a cor de destaque muda pro roxo/azul Copilot */
+  body.modo-copilot {
+    --laranja: #8957e5;
+    --liquido: #58a6ff;
+  }
   * { box-sizing: border-box; margin: 0; }
   body {
     background: var(--fundo); color: var(--tinta);
     font: 15px/1.45 system-ui, "Segoe UI", sans-serif;
+    -webkit-font-smoothing: antialiased;
     min-height: 100vh; display: flex; justify-content: center; padding: 26px 16px 32px;
+    transition: background-color .2s ease-out, color .2s ease-out;
   }
   main { width: 100%; max-width: 430px; display: flex; flex-direction: column; gap: 24px; }
 
@@ -60,25 +76,69 @@
   }
   .sufocado #clawd { transform: scaleY(.84); }
 
-  /* Copilot: aparece no lugar do Clawd quando o chat atual e' do Copilot */
+  /* Copilot: logo oficial (Octicon) com animacoes por estado no tanque */
   #copilot {
-    position: absolute; left: 50%; width: 84px; height: 72px; margin-left: -42px; display: none;
-    transition: bottom .9s cubic-bezier(.2,.8,.2,1); color: var(--tinta);
+    position: absolute; left: 50%; width: 82px; height: 82px; margin-left: -41px; display: none;
+    transition: bottom .9s cubic-bezier(.2,.8,.2,1), transform .3s ease-out; color: var(--tinta);
+    transform-origin: 50% 0;
   }
   .copilot #clawd { display: none; }
   .copilot #copilot { display: block; }
-  #copilot .corpo { animation: boiar 2.6s ease-in-out infinite; transform-origin: 50% 100%; }
-  #copilot .olho { animation: piscar 4.2s infinite; transform-box: fill-box; transform-origin: center; }
-  #copilot .brilho { animation: brilho 2.6s ease-in-out infinite; }
-  #copilot .antena { animation: antena 1.3s ease-in-out infinite alternate; transform-box: fill-box; transform-origin: 50% 100%; }
-  .alerta #copilot .corpo { animation-duration: 1.6s; }
-  .perigo #copilot .corpo { animation: tremer .18s linear infinite; }
-  .perigo #copilot .olho { fill: var(--perigo); }
-  @keyframes boiar { 0%, 100% { transform: translateY(0) rotate(-2deg); } 50% { transform: translateY(-5px) rotate(2deg); } }
-  @keyframes piscar { 0%, 92%, 100% { transform: scaleY(1); } 95% { transform: scaleY(.1); } }
-  @keyframes brilho { 0%, 100% { opacity: .35; } 50% { opacity: .9; } }
-  @keyframes antena { from { transform: rotate(-12deg); } to { transform: rotate(12deg); } }
-  @keyframes tremer { 0% { transform: translate(0, 0); } 25% { transform: translate(-1px, 1px); } 50% { transform: translate(1px, 0); } 75% { transform: translate(0, -1px); } }
+  .sufocado #copilot { transform: scaleY(.86); }
+  #copilot .corpo { animation: copilot-boiar 2.8s ease-in-out infinite; transform-origin: 12px 20px; }
+  #copilot .olhos { animation: copilot-olhar 6.4s ease-in-out infinite; }
+  #copilot .olho {
+    fill: var(--copilot);
+    animation: copilot-piscar 4.4s ease-in-out infinite;
+    transform-box: fill-box; transform-origin: center;
+    transition: fill .25s ease-out;
+  }
+  #copilot .lente { fill: var(--copilot); opacity: .16; animation: copilot-brilho 3.4s ease-in-out infinite; }
+  #copilot .suor { fill: var(--liquido); opacity: 0; }
+  .alerta #copilot .corpo { animation-duration: 1.5s; }
+  .alerta #copilot .olho { fill: var(--alerta); animation: copilot-piscar-tenso 2.8s ease-in-out infinite; }
+  .alerta #copilot .suor { animation: copilot-suor 1.6s ease-in infinite; }
+  .perigo #copilot .corpo { animation: copilot-tremer .18s linear infinite; }
+  .perigo #copilot .olhos { animation: none; }
+  .perigo #copilot .olho { fill: var(--perigo); animation: copilot-alerta .7s ease-in-out infinite alternate; }
+  .perigo #copilot .suor { animation: copilot-suor .95s ease-in infinite; }
+  @keyframes copilot-boiar {
+    0%, 100% { transform: translateY(0) rotate(-2.2deg); }
+    50% { transform: translateY(-2.2px) rotate(2.2deg); }
+  }
+  @keyframes copilot-olhar {
+    0%, 28%, 100% { transform: translateX(0); }
+    34%, 52% { transform: translateX(.7px); }
+    62%, 78% { transform: translateX(-.7px); }
+  }
+  @keyframes copilot-piscar {
+    0%, 44%, 49%, 92%, 100% { transform: scaleY(1); }
+    46.5%, 95% { transform: scaleY(.12); }
+  }
+  @keyframes copilot-piscar-tenso {
+    0%, 86%, 100% { transform: scaleY(.72); }
+    92% { transform: scaleY(.12); }
+  }
+  @keyframes copilot-brilho {
+    0%, 100% { opacity: .12; }
+    50% { opacity: .28; }
+  }
+  @keyframes copilot-suor {
+    0% { opacity: 0; transform: translateY(-1px) scale(.7); }
+    25% { opacity: .95; }
+    100% { opacity: 0; transform: translateY(3.2px) scale(1); }
+  }
+  @keyframes copilot-alerta {
+    from { transform: scale(1); opacity: 1; }
+    to { transform: scale(1.12); opacity: .75; }
+  }
+  @keyframes copilot-tremer {
+    0% { transform: translate(0, 0); }
+    25% { transform: translate(-.6px, .4px); }
+    50% { transform: translate(.6px, -.3px); }
+    75% { transform: translate(-.4px, -.5px); }
+    100% { transform: translate(.4px, .4px); }
+  }
   .origem { display: inline-block; font-size: 11px; font-weight: 600; padding: 1px 7px; border-radius: 999px; margin-left: 6px; vertical-align: 2px;
     background: var(--superficie); border: 1px solid var(--borda); color: var(--apagado); }
   .origem.copilot { color: #8957e5; border-color: #8957e566; }
@@ -100,6 +160,7 @@
 
   /* limites da conta */
   .limites { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .limites[hidden] { display: none; }
   .medidor { background: var(--superficie); border-radius: 14px; padding: 14px 14px 12px; }
   .medidor h2 { font-size: 13.5px; font-weight: 600; color: var(--apagado); }
   .medidor .num { font-family: Lora, Georgia, serif; font-size: 36px; font-weight: 500; font-variant-numeric: tabular-nums; line-height: 1.15; }
@@ -110,6 +171,50 @@
   .medidor.alerta i { background: var(--alerta); }
   .medidor.perigo i { background: var(--perigo); }
   .medidor.perigo .num { color: var(--perigo); }
+
+  /* creditos business do Copilot */
+  .creditos { background: var(--superficie); border-radius: 14px; padding: 16px; }
+  .creditos[hidden] { display: none; }
+  .creditos-topo { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+  .creditos h2 { font-size: 13.5px; font-weight: 600; color: var(--apagado); }
+  .creditos-pct { font-size: 13px; font-weight: 600; color: var(--apagado); font-variant-numeric: tabular-nums; }
+  .creditos-valor { display: flex; align-items: baseline; gap: 8px; margin-top: 4px; flex-wrap: wrap; }
+  .creditos .num { font-family: Lora, Georgia, serif; font-size: 36px; font-weight: 500; font-variant-numeric: tabular-nums; line-height: 1.1; }
+  .creditos .de { font-size: 13.5px; color: var(--apagado); font-variant-numeric: tabular-nums; }
+  .creditos .trilho { margin: 10px 0 8px; }
+  .creditos .trilho i { background: var(--copilot); }
+  .creditos.alerta .trilho i { background: var(--alerta); }
+  .creditos.perigo .trilho i { background: var(--perigo); }
+  .creditos.perigo .num { color: var(--perigo); }
+  .creditos p { font-size: 13px; color: var(--apagado); font-variant-numeric: tabular-nums; }
+
+  /* configuracoes */
+  .config { display: flex; flex-direction: column; gap: 14px; padding-top: 4px; }
+  .config h2 { font-size: 13.5px; font-weight: 600; color: var(--apagado); }
+  .config-card {
+    background: var(--superficie); border-radius: 14px; padding: 14px;
+    display: flex; flex-direction: column; gap: 14px;
+  }
+  .tema-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .tema-row strong { display: block; font-size: 14.5px; }
+  .tema-row small { display: block; font-size: 12.5px; color: var(--apagado); }
+  .segmento {
+    display: inline-grid; grid-template-columns: repeat(3, 1fr); gap: 3px; padding: 3px;
+    border-radius: 10px; background: var(--fundo); border: 1px solid var(--borda);
+  }
+  .segmento button {
+    font: inherit; font-size: 12.5px; font-weight: 500; color: var(--apagado);
+    background: transparent; border: 0; border-radius: 7px; padding: 6px 10px; cursor: pointer;
+    transition: background-color .15s ease-out, color .15s ease-out, transform .1s ease-out;
+  }
+  .segmento button:hover { color: var(--tinta); }
+  .segmento button:active { transform: scale(.96); }
+  .segmento button[aria-pressed="true"] {
+    background: var(--superficie); color: var(--tinta);
+    box-shadow: 0 1px 2px rgba(0,0,0,.12);
+  }
+  .segmento button:focus-visible { outline: 2px solid var(--laranja); outline-offset: 2px; }
+  .divisor { height: 1px; background: var(--borda); opacity: .7; }
 
   /* chave */
   .chave { display: grid; grid-template-columns: auto 1fr; gap: 12px; align-items: center; cursor: pointer; }
@@ -175,18 +280,21 @@
     <div class="tanque" id="tanque" aria-hidden="true">
       <div class="nivel" id="nivel"></div>
       <canvas id="clawd" width="110" height="75"></canvas>
-      <svg id="copilot" viewBox="0 0 84 72" aria-hidden="true">
+      <svg id="copilot" viewBox="0 0 24 24" aria-hidden="true">
         <g class="corpo">
-          <rect class="antena" x="40" y="1" width="4" height="10" rx="2" fill="#8957e5"/>
-          <circle cx="42" cy="3" r="3.2" fill="#8957e5" class="brilho"/>
-          <!-- cabeca com visor de oculos -->
-          <path d="M14 30c0-11 12-19 28-19s28 8 28 19v16c0 12-12 20-28 20S14 58 14 46z" fill="currentColor"/>
-          <rect x="4" y="34" width="10" height="16" rx="5" fill="currentColor"/>
-          <rect x="70" y="34" width="10" height="16" rx="5" fill="currentColor"/>
-          <path d="M20 31c0-6 5-10 11-10h22c6 0 11 4 11 10v3c0 6-5 10-11 10H31c-6 0-11-4-11-10z" fill="var(--vidro)"/>
-          <rect class="olho" x="30" y="44" width="6" height="10" rx="3" fill="#8957e5"/>
-          <rect class="olho" x="48" y="44" width="6" height="10" rx="3" fill="#8957e5"/>
-          <rect class="brilho" x="25" y="25" width="10" height="3" rx="1.5" fill="#8957e5"/>
+          <!-- fundo opaco do rosto e lentes para a agua nao vazar por dentro -->
+          <path d="M3.5 11.2h17v7.5c-1.8 1-4.9 2.3-8.5 2.3s-6.7-1.3-8.5-2.3z" fill="var(--vidro)"/>
+          <ellipse class="lente" cx="7.9" cy="8.7" rx="3.4" ry="2.7"/>
+          <ellipse class="lente" cx="16.1" cy="8.7" rx="3.4" ry="2.7"/>
+          <!-- silhueta oficial GitHub Copilot (Octicon copilot-24) -->
+          <path fill="currentColor" d="M23.922 16.992c-.861 1.495-5.859 5.023-11.922 5.023-6.063 0-11.061-3.528-11.922-5.023A.641.641 0 0 1 0 16.736v-2.869a.841.841 0 0 1 .053-.22c.372-.935 1.347-2.292 2.605-2.656.167-.429.414-1.055.644-1.517a10.195 10.195 0 0 1-.052-1.086c0-1.331.282-2.499 1.132-3.368.397-.406.89-.717 1.474-.952 1.399-1.136 3.392-2.093 6.122-2.093 2.731 0 4.767.957 6.166 2.093.584.235 1.077.546 1.474.952.85.869 1.132 2.037 1.132 3.368 0 .368-.014.733-.052 1.086.23.462.477 1.088.644 1.517 1.258.364 2.233 1.721 2.605 2.656a.832.832 0 0 1 .053.22v2.869a.641.641 0 0 1-.078.256ZM12.172 11h-.344a4.323 4.323 0 0 1-.355.508C10.703 12.455 9.555 13 7.965 13c-1.725 0-2.989-.359-3.782-1.259a2.005 2.005 0 0 1-.085-.104L4 11.741v6.585c1.435.779 4.514 2.179 8 2.179 3.486 0 6.565-1.4 8-2.179v-6.585l-.098-.104s-.033.045-.085.104c-.793.9-2.057 1.259-3.782 1.259-1.59 0-2.738-.545-3.508-1.492a4.323 4.323 0 0 1-.355-.508h-.016.016Zm.641-2.935c.136 1.057.403 1.913.878 2.497.442.544 1.134.938 2.344.938 1.573 0 2.292-.337 2.657-.751.384-.435.558-1.15.558-2.361 0-1.14-.243-1.847-.705-2.319-.477-.488-1.319-.862-2.824-1.025-1.487-.161-2.192.138-2.533.529-.269.307-.437.808-.438 1.578v.021c0 .265.021.562.063.893Zm-1.626 0c.042-.331.063-.628.063-.894v-.02c-.001-.77-.169-1.271-.438-1.578-.341-.391-1.046-.69-2.533-.529-1.505.163-2.347.537-2.824 1.025-.462.472-.705 1.179-.705 2.319 0 1.211.175 1.926.558 2.361.365.414 1.084.751 2.657.751 1.21 0 1.902-.394 2.344-.938.475-.584.742-1.44.878-2.497Z"/>
+          <!-- olhos animados -->
+          <g class="olhos">
+            <rect class="olho" x="8.5" y="14.25" width="2" height="4" rx="1"/>
+            <rect class="olho" x="13.5" y="14.25" width="2" height="4" rx="1"/>
+          </g>
+          <!-- gotinha de suor em alerta/perigo -->
+          <path class="suor" d="M21.2 4.2c0 0 1.3 1.7 1.3 2.5a1.3 1.3 0 1 1-2.6 0c0-.8 1.3-2.5 1.3-2.5Z"/>
         </g>
       </svg>
     </div>
@@ -200,7 +308,7 @@
 
   <div class="pills" id="pills" aria-label="Ferramentas deste chat"></div>
 
-  <section class="limites">
+  <section class="limites" id="limites-claude">
     <div class="medidor" id="m-sessao">
       <h2>Sessão de 5 horas</h2>
       <div class="num">–</div>
@@ -215,6 +323,19 @@
     </div>
   </section>
 
+  <section class="creditos" id="m-copilot" hidden>
+    <div class="creditos-topo">
+      <h2>Créditos Copilot Business</h2>
+      <span class="creditos-pct" id="c-pct">–</span>
+    </div>
+    <div class="creditos-valor">
+      <div class="num" id="c-gastos">–</div>
+      <span class="de" id="c-total"></span>
+    </div>
+    <div class="trilho"><i id="c-barra"></i></div>
+    <p id="c-rodape">carregando créditos…</p>
+  </section>
+
   <p class="ritmo" id="ritmo" hidden></p>
 
   <aside class="dica" id="dica" aria-live="polite">
@@ -223,26 +344,65 @@
     <button type="button" id="dica-proxima" aria-label="Próxima dica">Próxima</button>
   </aside>
 
-  <label class="chave">
-    <input type="checkbox" id="avisar" checked>
-    <span class="trilho-chave" aria-hidden="true"></span>
-    <span>
-      <strong>Avisar a IA aos 65% (Claude e Copilot)</strong>
-      <small>Ele para, escreve o handoff no Obsidian e te manda abrir um chat novo.</small>
-    </span>
-  </label>
+  <section class="config" aria-label="Configurações">
+    <h2>Configurações</h2>
+    <div class="config-card">
+      <div class="tema-row">
+        <div>
+          <strong>Aparência</strong>
+          <small>Modo claro ou escuro</small>
+        </div>
+        <div class="segmento" id="tema-seg" role="group" aria-label="Tema">
+          <button type="button" data-tema="sistema" aria-pressed="true">Auto</button>
+          <button type="button" data-tema="claro" aria-pressed="false">Claro</button>
+          <button type="button" data-tema="escuro" aria-pressed="false">Escuro</button>
+        </div>
+      </div>
 
-  <div class="retomar">
-    <label class="chave">
-      <input type="checkbox" id="retomar">
-      <span class="trilho-chave" aria-hidden="true"></span>
-      <span>
-        <strong>Retomar o chat atual quando o limite renovar</strong>
-        <small>1 minuto depois da renovação ele volta de onde parou, sozinho e sem pedir permissão. Só com o VS Code aberto e o chat parado.</small>
-      </span>
-    </label>
-    <p class="alvo" id="alvo" hidden></p>
-  </div>
+      <div class="divisor"></div>
+
+      <label class="chave">
+        <input type="checkbox" id="avisar" checked>
+        <span class="trilho-chave" aria-hidden="true"></span>
+        <span>
+          <strong>Avisar Claude / Copilot de contexto alto</strong>
+          <small>Aos 65%, pede pra parar, salvar handoff e seguir num chat novo.</small>
+        </span>
+      </label>
+
+      <label class="chave">
+        <input type="checkbox" id="iniciar-win">
+        <span class="trilho-chave" aria-hidden="true"></span>
+        <span>
+          <strong>Iniciar com o Windows</strong>
+          <small>Abre o Tanque do Claude automaticamente ao ligar o PC.</small>
+        </span>
+      </label>
+
+      <label class="chave">
+        <input type="checkbox" id="fechar-minimiza">
+        <span class="trilho-chave" aria-hidden="true"></span>
+        <span>
+          <strong>Fechar minimiza pra bandeja</strong>
+          <small>Ao clicar no X, fica rodando perto do relógio em vez de encerrar.</small>
+        </span>
+      </label>
+
+      <div class="divisor" id="div-retomar"></div>
+
+      <div class="retomar" id="bloco-retomar">
+        <label class="chave">
+          <input type="checkbox" id="retomar">
+          <span class="trilho-chave" aria-hidden="true"></span>
+          <span>
+            <strong>Retomar o chat atual quando o limite renovar</strong>
+            <small>1 minuto depois da renovação volta de onde parou (Claude Code no VS Code).</small>
+          </span>
+        </label>
+        <p class="alvo" id="alvo" hidden></p>
+      </div>
+    </div>
+  </section>
 
   <section class="outras" id="outras" hidden>
     <h2>Outros chats recentes</h2>
@@ -258,7 +418,9 @@
     return m < 1 ? 'agora' : m < 60 ? `há ${m} min` : `há ${Math.round(m / 60)} h`;
   };
   const renova = iso => {
-    const d = new Date(Math.round(Date.parse(iso) / 60000) * 60000);
+    const ms = Date.parse(iso);
+    if (!iso || Number.isNaN(ms)) return 'aguardando uso';
+    const d = new Date(Math.round(ms / 60000) * 60000);
     const hora = `${String(d.getHours()).padStart(2, '0')}h${String(d.getMinutes()).padStart(2, '0')}`;
     const hoje = new Date(), amanha = new Date(Date.now() + 864e5);
     if (d.toDateString() === hoje.toDateString()) return `renova às ${hora}`;
@@ -287,6 +449,41 @@
     const b = Math.max(4, Math.min(pe, altura - 70)) + 'px';
     $('clawd').style.bottom = b;
     $('copilot').style.bottom = b;
+  }
+
+  const numBr = n => Math.round(Number(n) || 0).toLocaleString('pt-BR');
+  function aplicarTema(tema) {
+    const t = tema === 'claro' || tema === 'escuro' ? tema : 'sistema';
+    if (t === 'sistema') document.documentElement.removeAttribute('data-tema');
+    else document.documentElement.setAttribute('data-tema', t);
+    for (const btn of $('tema-seg').querySelectorAll('button')) {
+      btn.setAttribute('aria-pressed', String(btn.dataset.tema === t));
+    }
+  }
+  function mostrarCreditosCopilot(u, limite) {
+    const el = $('m-copilot');
+    if (!u) {
+      el.className = 'creditos';
+      $('c-gastos').textContent = '–';
+      $('c-total').textContent = '';
+      $('c-pct').textContent = '';
+      $('c-barra').style.width = '0%';
+      $('c-rodape').textContent = 'sem dados da conta Copilot (verifique gh auth)';
+      return;
+    }
+    const p = Math.min(100, u.pct || 0);
+    el.className = 'creditos ' + nivel(p, limite, 90);
+    $('c-gastos').textContent = numBr(u.gastos);
+    $('c-total').textContent = u.total ? `de ${numBr(u.total)} créditos gastos` : 'créditos gastos';
+    $('c-pct').textContent = Math.round(p) + '%';
+    $('c-barra').style.width = p + '%';
+    const dataRenova = u.renova && !Number.isNaN(Date.parse(u.renova))
+      ? new Date(u.renova).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit', timeZone: 'UTC' })
+      : '';
+    const partes = [];
+    if (u.total) partes.push(`${numBr(u.restantes)} restantes`);
+    if (dataRenova) partes.push(`renova em ${dataRenova}`);
+    $('c-rodape').textContent = partes.join(' · ') || 'plano ' + (u.plano || 'business');
   }
 
   let linhasFeitas = false;
@@ -337,12 +534,23 @@
       $('recado').textContent = '';
     }
 
-    medidor($('m-sessao'), d.uso && d.uso.sessao, d.limiteUso);
-    medidor($('m-semana'), d.uso && d.uso.semana, d.limiteUso);
-    mostrarRitmo(d.ritmo);
+    const ehCopilot = !!(s && s.origem === 'copilot');
+    document.body.classList.toggle('modo-copilot', ehCopilot);
+    $('limites-claude').hidden = ehCopilot;
+    $('m-copilot').hidden = !ehCopilot;
+    if (ehCopilot) {
+      mostrarCreditosCopilot(d.usoCopilot, d.limiteUso);
+      mostrarRitmo(null);
+    } else {
+      medidor($('m-sessao'), d.uso && d.uso.sessao, d.limiteUso);
+      medidor($('m-semana'), d.uso && d.uso.semana, d.limiteUso);
+      mostrarRitmo(d.ritmo);
+    }
     mostrarPills(s);
-    dicasDaVez = montarDicas(s, d.ritmo);
-    if (!dicaMostrada) proximaDica();
+    const origemAnterior = origemDica;
+    origemDica = ehCopilot ? 'copilot' : 'claude';
+    dicasDaVez = montarDicas(s, ehCopilot ? null : d.ritmo);
+    if (!dicaMostrada || origemAnterior !== origemDica) { dicaIdx = -1; proximaDica(); }
 
     const outros = d.sessoes.slice(1);
     $('outras').hidden = !outros.length;
@@ -353,16 +561,26 @@
       </li>`
     ).join('');
 
-    $('avisar').checked = d.config.avisarClaude;
+    aplicarTema(d.config.tema);
+    $('avisar').checked = !!d.config.avisarClaude;
+    $('iniciar-win').checked = !!d.config.iniciarComWindows;
+    $('fechar-minimiza').checked = !!d.config.fecharMinimiza;
     $('retomar').checked = !!d.config.retomar;
-    const alvo = d.config.retomar && d.config.continuar;
+    $('bloco-retomar').hidden = ehCopilot;
+    $('div-retomar').hidden = ehCopilot;
+    const alvo = !ehCopilot && d.config.retomar && d.config.continuar;
     $('alvo').hidden = !alvo;
     if (alvo) {
-      const quando = d.uso && d.uso.sessao ? renova(d.uso.sessao.renova).replace('renova', 'Renova') + ' (+1 min)' : '';
+      const temRenova = d.uso && d.uso.sessao && d.uso.sessao.renova && !Number.isNaN(Date.parse(d.uso.sessao.renova));
+      const quando = temRenova ? renova(d.uso.sessao.renova).replace('renova', 'Renova') + ' (+1 min)' : '';
       $('alvo').innerHTML = `Vai retomar: <strong>${esc(alvo.assunto)}</strong><span>${quando}</span>`;
     }
     const top = s ? Math.round(s.pct) + '% chat' : 'Tanque do Claude';
-    document.title = d.uso && d.uso.sessao ? `${top} · ${Math.round(d.uso.sessao.pct)}% sessão` : top;
+    if (ehCopilot) {
+      document.title = d.usoCopilot ? `${top} · ${numBr(d.usoCopilot.gastos)} créditos` : top;
+    } else {
+      document.title = d.uso && d.uso.sessao ? `${top} · ${Math.round(d.uso.sessao.pct)}% sessão` : top;
+    }
   }
 
   const horaDe = ms => { const d = new Date(ms); return `${String(d.getHours()).padStart(2, '0')}h${String(d.getMinutes()).padStart(2, '0')}`; };
@@ -425,17 +643,36 @@
       'Fim de leva: peça o handoff no Obsidian antes de fechar, mesmo abaixo dos 65%.',
     ],
   };
-  let dicasDaVez = [], dicaIdx = -1, dicaMostrada = false;
+  const DICAS_COPILOT = {
+    token: [
+      'Um chat por tarefa. Cada turno relê o contexto inteiro e consome mais créditos Business.',
+      'Use modelos mais leves (ex.: Gemini / Sonnet) em tarefas rotineiras e guarde Opus para arquitetura.',
+      'Desative servidores MCP que não está usando: cada tool extra entra no prompt e pesa no contexto.',
+      'Aponte o arquivo e a linha exata em vez de pedir pro Copilot varrer o repositório inteiro.',
+      'Chegou perto de 65%? Peça um handoff curto e continue num chat novo com contexto limpo.',
+      'Cole só o trecho do erro e o stack trace relevante em vez do log completo.',
+    ],
+    uso: [
+      'Peça evidência em vez de "pronto": saída do build, teste passando ou screenshot.',
+      'Descreva o sintoma, o arquivo alvo e o critério de pronto em uma frase direta.',
+      'Anexe prints de UI com #attachment quando quiser ajustar visual ou layout.',
+      'Dê contexto de regras do projeto em custom instructions pra não repetir a mesma ordem todo chat.',
+      'Antes de grandes refatorações, peça um plano curto e valide antes de editar vários arquivos.',
+    ],
+  };
+  let dicasDaVez = [], dicaIdx = -1, dicaMostrada = false, origemDica = 'claude';
   function montarDicas(s, r) {
+    const ehCopilot = !!(s && s.origem === 'copilot');
+    const banco = ehCopilot ? DICAS_COPILOT : DICAS;
     const ja = [];
     if (s && s.pct >= 40) ja.push(['token', `Este chat já está em ${Math.round(s.pct)}%. Feche a tarefa atual e siga num chat novo com um handoff.`]);
     if (r && r.nivel === 'avancado') ja.push(['token', 'Ritmo alto: baixe o esforço pra médio e peça respostas curtas até a sessão renovar.']);
     if (s && !s.graphify) ja.push(['uso', 'Este projeto não tem Graphify. Rodar /graphify faz ele achar código sem varrer pasta por pasta.']);
     if (s && !s.obsidian) ja.push(['uso', 'Este chat ainda não anotou nada no Obsidian. Peça pra registrar as descobertas no vault.']);
     const resto = [];
-    for (let i = 0; i < Math.max(DICAS.token.length, DICAS.uso.length); i++) {
-      if (DICAS.token[i]) resto.push(['token', DICAS.token[i]]);
-      if (DICAS.uso[i]) resto.push(['uso', DICAS.uso[i]]);
+    for (let i = 0; i < Math.max(banco.token.length, banco.uso.length); i++) {
+      if (banco.token[i]) resto.push(['token', banco.token[i]]);
+      if (banco.uso[i]) resto.push(['uso', banco.uso[i]]);
     }
     return [...ja, ...resto];
   }
@@ -443,14 +680,24 @@
     if (!dicasDaVez.length) return;
     dicaIdx = (dicaIdx + 1) % dicasDaVez.length;
     const [tipo, texto] = dicasDaVez[dicaIdx];
-    $('dica-tipo').textContent = tipo === 'token' ? 'Economizar token' : 'Usar melhor o Claude';
+    $('dica-tipo').textContent = tipo === 'token'
+      ? (origemDica === 'copilot' ? 'Economizar créditos' : 'Economizar token')
+      : (origemDica === 'copilot' ? 'Usar melhor o Copilot' : 'Usar melhor o Claude');
     $('dica-texto').textContent = texto;
     dicaMostrada = true;
   }
   $('dica-proxima').addEventListener('click', proximaDica);
   setInterval(proximaDica, 20000);
 
+  $('tema-seg').addEventListener('click', async e => {
+    const btn = e.target.closest('button[data-tema]');
+    if (!btn) return;
+    aplicarTema(btn.dataset.tema);
+    await window.tanque.config({ tema: btn.dataset.tema });
+  });
   $('avisar').addEventListener('change', e => window.tanque.config({ avisarClaude: e.target.checked }));
+  $('iniciar-win').addEventListener('change', e => window.tanque.config({ iniciarComWindows: e.target.checked }));
+  $('fechar-minimiza').addEventListener('change', e => window.tanque.config({ fecharMinimiza: e.target.checked }));
   $('retomar').addEventListener('change', async e => { await window.tanque.config({ retomar: e.target.checked }); atualizar(); });
   atualizar();
   setInterval(atualizar, 5000);

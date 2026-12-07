@@ -4,8 +4,8 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { app, BrowserWindow, ipcMain, nativeImage } = require('electron');
-const { CLAUDE_DIR, ESTADO_DIR, sessaoAtual, usoDoCopilot, usoDoTranscript, usoDaConta, lerConfig, salvarConfig, agendarRenovacao, LIMITES, LIMITE_USO } = require('../context-alert.js');
+const { app, BrowserWindow, ipcMain, nativeImage, nativeTheme, Tray, Menu } = require('electron');
+const { CLAUDE_DIR, ESTADO_DIR, sessaoAtual, usoDoCopilot, usoDoCopilotConta, usoDoTranscript, usoDaConta, lerConfig, salvarConfig, agendarRenovacao, LIMITES, LIMITE_USO } = require('../context-alert.js');
 const Clawd = require('../clawd.js');
 
 const PROJETOS = path.join(CLAUDE_DIR, 'projects');
@@ -73,7 +73,9 @@ function resumoDoChat(arq, mtime) {
 // ritmo da sessao de 5 h: no passo atual, o limite acaba antes de renovar?
 function ritmoDaSessao(sessao) {
   if (!sessao) return null;
-  const renova = Date.parse(sessao.renova), inicio = renova - 5 * 3600e3;
+  const renova = Date.parse(sessao.renova);
+  if (Number.isNaN(renova)) return { nivel: 'leve' };
+  const inicio = renova - 5 * 3600e3;
   const passou = Date.now() - inicio;
   if (passou < 10 * 60e3 || sessao.pct < 5) return { nivel: 'leve' };
   const projetado = sessao.pct * (5 * 3600e3 / passou);
@@ -113,7 +115,59 @@ function sessoes() {
   return lista.slice(0, 6);
 }
 
-// Copilot: as sessoes vem dos hooks dele (o banco do VS Code nao guarda tokens)
+// Copilot: as sessoes vem dos hooks dele; os tokens reais vem de session.usage_record no events.jsonl
+const cacheCopilot = new Map();
+function resumoCopilot(arq, mtime) {
+  const c = cacheCopilot.get(arq);
+  if (c && c.mtime === mtime) return c;
+  let assunto = '', total = 0, obsidian = false, graphifyUsado = false;
+  const vistos = new Set(), skills = new Set();
+  try {
+    for (const l of fs.readFileSync(arq, 'utf8').split('\n')) {
+      if (!assunto && l.includes('"user.message"')) {
+        try {
+          const j = JSON.parse(l);
+          const t = (j.data && (j.data.content || j.data.transformedContent)) || '';
+          if (t && !t.startsWith('<')) assunto = t.replace(/\s+/g, ' ').trim().slice(0, 60);
+        } catch {}
+      }
+      if (l.includes('"tool.execution_start"')) {
+        try {
+          const j = JSON.parse(l);
+          if (j.type === 'tool.execution_start' && j.data) {
+            const name = j.data.toolName || '';
+            const args = j.data.arguments || {};
+            if (name === 'skill') {
+              const sk = args.skill || (args.uri && String(args.uri).replace(/^skill:\/\/|\/SKILL\.md$/gi, ''));
+              if (sk) skills.add(String(sk));
+            }
+            const rawArgs = JSON.stringify(args);
+            const mSkill = rawArgs.match(/[\\\/]+skills[\\\/]+([^\\\/"]+)[\\\/]+SKILL\.md/i);
+            if (mSkill) skills.add(mSkill[1]);
+            if (/ObsidianBrain|obsidian/i.test(rawArgs)) obsidian = true;
+            if (/graphify (query|path|explain|update)/.test(rawArgs)) graphifyUsado = true;
+          }
+        } catch {}
+      }
+      if (l.includes('"session.usage_record"')) {
+        try {
+          const j = JSON.parse(l);
+          const u = j.data && j.data.usage;
+          if (!u) continue;
+          const uid = (u.accounting && u.accounting.usageId) || j.id;
+          if (uid && vistos.has(uid)) continue;
+          if (uid) vistos.add(uid);
+          total += (Number(u.inputTokens) || 0) + (Number(u.outputTokens) || 0);
+        } catch {}
+      }
+    }
+  } catch {}
+  if (!assunto) assunto = tituloCopilot(arq);
+  const r = { mtime, assunto, total, skills: [...skills], obsidian, graphifyUsado };
+  cacheCopilot.set(arq, r);
+  return r;
+}
+
 function sessoesCopilot() {
   let l = {};
   try { l = JSON.parse(fs.readFileSync(path.join(ESTADO_DIR, 'copilot.json'), 'utf8')); } catch {}
@@ -122,10 +176,13 @@ function sessoesCopilot() {
     if (Date.now() - v.em > RECENTE_MS || !v.transcript || !fs.existsSync(v.transcript)) continue;
     const u = usoDoCopilot(v.transcript);
     if (!u) continue;
+    const mtimeArq = fs.statSync(v.transcript).mtimeMs;
+    const res = resumoCopilot(v.transcript, mtimeArq);
     const projeto = path.basename(v.cwd || '') || 'Copilot';
     r.push({ origem: 'copilot', id: id.slice(0, 8), sessionId: id, arquivo: v.transcript, projeto, ...u,
-      mtime: v.em, assunto: tituloCopilot(v.transcript) || `Copilot em ${projeto}`, total: u.tokens, cwd: v.cwd || '', onde: 'Copilot',
-      skills: [], obsidian: false, graphify: !!v.cwd && fs.existsSync(path.join(v.cwd, 'graphify-out', 'graph.json')), graphifyUsado: false });
+      mtime: u.ultimo || v.em, assunto: res.assunto || `Copilot em ${projeto}`, total: res.total || u.tokens, cwd: v.cwd || '', onde: 'Copilot',
+      skills: res.skills, obsidian: res.obsidian,
+      graphify: !!v.cwd && fs.existsSync(path.join(v.cwd, 'graphify-out', 'graph.json')), graphifyUsado: res.graphifyUsado });
   }
   return r;
 }
@@ -148,9 +205,10 @@ function iconeQuadro(estado, t) {
 }
 
 ipcMain.handle('dados', async () => {
-  const corpo = { limites: LIMITES, limiteUso: LIMITE_USO, sessoes: [], uso: null, config: lerConfig() };
+  const corpo = { limites: LIMITES, limiteUso: LIMITE_USO, sessoes: [], uso: null, usoCopilot: null, config: lerConfig() };
   try { corpo.sessoes = sessoes(); } catch {}
   try { corpo.uso = await usoDaConta(); } catch {}
+  try { corpo.usoCopilot = usoDoCopilotConta(); } catch {}
   corpo.ritmo = ritmoDaSessao(corpo.uso && corpo.uso.sessao);
   suandoAtual = !!corpo.ritmo && corpo.ritmo.nivel === 'avancado';
   if (corpo.sessoes[0]) humorAtual = Clawd.humor(corpo.sessoes[0].pct);
@@ -160,10 +218,21 @@ ipcMain.handle('dados', async () => {
   return corpo;
 });
 
+function aplicarPreferenciasSistema(cfg) {
+  const mapaTema = { claro: 'light', escuro: 'dark', sistema: 'system' };
+  nativeTheme.themeSource = mapaTema[cfg.tema] || 'system';
+  if (app.isPackaged) {
+    try {
+      app.setLoginItemSettings({ openAtLogin: !!cfg.iniciarComWindows, path: process.execPath });
+    } catch {}
+  }
+}
+
 ipcMain.handle('config', (_e, mudanca) => {
   const c = { ...lerConfig(), ...mudanca };
   if (mudanca.retomar === false) c.continuar = null;
   salvarConfig(c);
+  aplicarPreferenciasSistema(c);
   return c;
 });
 
@@ -176,8 +245,9 @@ function seguirChatAtual(cfg, atual, uso) {
     salvarConfig(cfg);
   }
   const renova = uso && uso.sessao && uso.sessao.renova;
-  if (renova && agendadoPara !== Math.round(Date.parse(renova) / 600000)) {
-    agendadoPara = Math.round(Date.parse(renova) / 600000);
+  const renovaMs = Date.parse(renova);
+  if (renova && !Number.isNaN(renovaMs) && agendadoPara !== Math.round(renovaMs / 600000)) {
+    agendadoPara = Math.round(renovaMs / 600000);
     agendarRenovacao('sessao', renova);
   }
   return cfg;
@@ -186,10 +256,16 @@ function seguirChatAtual(cfg, atual, uso) {
 // TANQUE_PRINT: so registra os dados (print invisivel do shot.js), sem janela
 if (!process.env.TANQUE_PRINT && !app.requestSingleInstanceLock()) app.quit();
 
+let tray = null;
+let saindo = false;
+
 if (!process.env.TANQUE_PRINT) app.whenReady().then(() => {
   if (app.isPackaged) {
     try { require('./instalar.js').instalar(path.join(__dirname, '..')); } catch (e) { console.error('instalar:', e); }
   }
+  const cfgInicial = lerConfig();
+  aplicarPreferenciasSistema(cfgInicial);
+
   const win = new BrowserWindow({
     width: 480, height: 840, minWidth: 340, minHeight: 480,
     title: 'Tanque do Claude', autoHideMenuBar: true,
@@ -197,10 +273,40 @@ if (!process.env.TANQUE_PRINT) app.whenReady().then(() => {
     webPreferences: { preload: path.join(__dirname, 'preload.js') },
   });
   win.loadFile(path.join(__dirname, '..', 'context-monitor.html'));
-  app.on('second-instance', () => { if (win.isMinimized()) win.restore(); win.focus(); });
+
+  const abrirJanela = () => {
+    if (win.isMinimized()) win.restore();
+    win.show();
+    win.focus();
+  };
+
+  tray = new Tray(iconeQuadro('feliz', 0));
+  tray.setToolTip('Tanque do Claude');
+  tray.on('click', abrirJanela);
+  tray.setContextMenu(Menu.buildFromTemplate([
+    { label: 'Abrir Tanque do Claude', click: abrirJanela },
+    { type: 'separator' },
+    { label: 'Sair', click: () => { saindo = true; app.quit(); } },
+  ]));
+
+  win.on('close', e => {
+    if (!saindo && lerConfig().fecharMinimiza) {
+      e.preventDefault();
+      win.hide();
+    }
+  });
+
+  app.on('second-instance', abrirJanela);
+  app.on('before-quit', () => { saindo = true; });
 
   let t = 0;
-  setInterval(() => { if (!win.isDestroyed()) win.setIcon(iconeQuadro(humorAtual, t++)); }, 280);
+  setInterval(() => {
+    const icone = iconeQuadro(humorAtual, t++);
+    if (!win.isDestroyed()) win.setIcon(icone);
+    if (tray && !tray.isDestroyed()) tray.setImage(icone);
+  }, 280);
 });
 
-if (!process.env.TANQUE_PRINT) app.on('window-all-closed', () => app.quit());
+if (!process.env.TANQUE_PRINT) app.on('window-all-closed', () => {
+  if (!lerConfig().fecharMinimiza || saindo) app.quit();
+});

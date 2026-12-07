@@ -23,8 +23,17 @@ const CONFIG = path.join(BASE, 'tanque-config.json');
 const TOAST_PS1 = path.join(BASE, 'toast.ps1');
 
 function lerConfig() {
-  try { return { avisarClaude: true, ...JSON.parse(fs.readFileSync(CONFIG, 'utf8')) }; }
-  catch { return { avisarClaude: true }; }
+  try {
+    return {
+      avisarClaude: true,
+      tema: 'sistema',
+      iniciarComWindows: false,
+      fecharMinimiza: false,
+      ...JSON.parse(fs.readFileSync(CONFIG, 'utf8')),
+    };
+  } catch {
+    return { avisarClaude: true, tema: 'sistema', iniciarComWindows: false, fecharMinimiza: false };
+  }
 }
 function salvarConfig(c) { fs.writeFileSync(CONFIG, JSON.stringify(c, null, 2)); }
 
@@ -61,6 +70,9 @@ function usoDoTranscript(arquivo) {
     const modelo = String(j.message.model || '');
     const janela = janelaDe(modelo, tokens);
     return { tokens, janela, pct: (tokens / janela) * 100, modelo, ultimo, entrypoint };
+  }
+  if (buf.toString('utf8').includes('"type":"user"')) {
+    return { tokens: 0, janela: janelaDe('', 0), pct: 0, modelo: '', ultimo: ultimo || fs.statSync(arquivo).mtimeMs, entrypoint };
   }
   return null;
 }
@@ -133,10 +145,12 @@ async function avisarLimites() {
   for (const k of ['sessao', 'semana']) {
     const u = uso[k];
     // o resets_at oscila (23:50:00 / 23:49:59.9) a cada chamada: arredonda para 10 min
-    if (!u) continue;
-    const janela = Math.round(Date.parse(u.renova) / 600000);
+    if (!u || !u.renova) continue;
+    const renovaMs = Date.parse(u.renova);
+    if (Number.isNaN(renovaMs)) continue;
+    const janela = Math.round(renovaMs / 600000);
     if (u.pct < LIMITE_USO || avisado[k] === janela) continue;
-    const d = new Date(Math.round(Date.parse(u.renova) / 60000) * 60000);
+    const d = new Date(Math.round(renovaMs / 60000) * 60000);
     const hora = `${String(d.getHours()).padStart(2, '0')}h${String(d.getMinutes()).padStart(2, '0')}`;
     const dia = d.toDateString() === new Date().toDateString() ? '' : d.toLocaleDateString('pt-BR', { weekday: 'long' }) + ' ';
     toast(`Claude: ${Math.round(u.pct)}% do limite da ${NOMES[k]}`, `Vai com calma. Renova ${dia}às ${hora}.`);
@@ -149,7 +163,9 @@ async function avisarLimites() {
 // Tarefa agendada do Windows 1 min depois do reset, mesmo com tudo fechado: roda o renovou.js
 // (aviso "limite renovou" e, se autorizado no app, retoma o chat atual).
 function agendarRenovacao(k, renovaIso) {
-  const quando = new Date(Date.parse(renovaIso) + 60000);
+  const ms = Date.parse(renovaIso);
+  if (Number.isNaN(ms)) return;
+  const quando = new Date(ms + 60000);
   const q = s => s.replace(/'/g, "''");
   const ps = `
 $a = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument '-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "${q(path.join(BASE, 'renovou.ps1'))}" -K ${k}'
@@ -215,12 +231,13 @@ function main(entrada) {
   if (!transcript || !fs.existsSync(transcript)) return null;
   if (copilot && /^(PreCompact|preCompact)$/.test(ev || '')) marcarCompactacao(transcript);
 
-  const r = copilot ? usoDoCopilot(transcript) : usoDoTranscript(transcript);
-  if (!r) return null;
-
   const sessao = dados.session_id || dados.sessionId || path.basename(transcript).replace(/\.jsonl?$/, '');
+  const r = copilot ? usoDoCopilot(transcript) : usoDoTranscript(transcript);
   // execucao automatica (claude -p / SDK) nao e' o chat que o usuario esta olhando
-  if (!/^sdk/.test(r.entrypoint || '')) marcarAtual({ origem: copilot ? 'copilot' : 'claude', sessionId: sessao, transcript, cwd: dados.cwd || '', evento: ev });
+  if (!/^sdk/.test((r && r.entrypoint) || '')) {
+    marcarAtual({ origem: copilot ? 'copilot' : 'claude', sessionId: sessao, transcript, cwd: dados.cwd || '', evento: ev });
+  }
+  if (!r) return null;
 
   const estadoArq = path.join(ESTADO_DIR, sessao + '.json');
   let estado = { avisados: [], handoff: false, parou: false };
@@ -290,8 +307,8 @@ function sessaoAtual() {
 
 // ---- GitHub Copilot (VS Code e CLI) ----
 // Registrado em ~/.copilot/hooks/tanque-do-claude.json com "--copilot" no comando.
-// O transcript do Copilot nao traz tokens: estima ~4 caracteres por token desde a ultima
-// compactacao (evento PreCompact). Janela: "janelaCopilot" no tanque-config, padrao 128k.
+// Le o ultimo evento "session.usage_record" do events.jsonl (inputTokens + maxPromptTokens reais).
+// Fallback para estimativa por tamanho apenas se o transcript ainda nao tiver usage_record.
 const EVENTO_ARG = (process.argv.find(a => a.startsWith('--evento=')) || '').slice(9);
 function ehCopilot() { return process.argv.includes('--copilot'); }
 function lerCopilot() {
@@ -305,17 +322,108 @@ function marcarCompactacao(transcript) {
   try { fs.mkdirSync(ESTADO_DIR, { recursive: true }); fs.writeFileSync(ARQ_COMPACT, JSON.stringify(c)); } catch {}
 }
 function usoDoCopilot(transcript) {
+  const fd = fs.openSync(transcript, 'r');
+  const st = fs.fstatSync(fd);
+  const ler = Math.min(st.size, 2 * 1024 * 1024);
+  const buf = Buffer.alloc(ler);
+  fs.readSync(fd, buf, 0, ler, st.size - ler);
+  fs.closeSync(fd);
+
+  const texto = buf.toString('utf8');
+  const linhas = texto.split('\n');
+  let ultimo = 0;
+  for (let i = linhas.length - 1; i >= 0 && !ultimo; i--) {
+    const m = linhas[i].match(/"timestamp":"([^"]+)"/);
+    if (m) ultimo = Date.parse(m[1]) || 0;
+  }
+
+  let fallbackUsage = null;
+  for (let i = linhas.length - 1; i >= 0; i--) {
+    const l = linhas[i];
+    if (!l.includes('"session.usage_record"')) continue;
+    let j;
+    try { j = JSON.parse(l); } catch { continue; }
+    if (j.type !== 'session.usage_record' || !j.data || !j.data.usage) continue;
+    const u = j.data.usage;
+    let tokens = Number(u.inputTokens) || 0;
+    if (!tokens && u.copilotUsage && Array.isArray(u.copilotUsage.tokenDetails)) {
+      tokens = u.copilotUsage.tokenDetails
+        .filter(d => d.tokenType === 'input' || d.tokenType === 'cache_read' || d.tokenType === 'cache_write')
+        .reduce((s, d) => s + (Number(d.tokenCount) || 0), 0);
+    }
+    if (!tokens) continue;
+    const cfgJanela = Number(lerConfig().janelaCopilot) || 0;
+    const maxPrompt = Number(u.maxPromptTokens) || 0;
+    let janela = cfgJanela || maxPrompt || 128000;
+    if (maxPrompt && tokens > janela) janela = maxPrompt;
+    const res = {
+      tokens,
+      janela,
+      pct: (tokens / janela) * 100,
+      modelo: String(u.model || u.modelDisplayName || 'copilot'),
+      ultimo: Date.parse(j.timestamp) || ultimo || st.mtimeMs,
+      estimado: false,
+    };
+    if (u.interactionType === 'conversation-agent') return res;
+    if (!fallbackUsage) fallbackUsage = res;
+  }
+  if (fallbackUsage) return fallbackUsage;
+
+  // Chat novo do Copilot (ainda sem resposta / usage_record): mostra 0% imediatamente
+  if (texto.includes('"session.start"')) {
+    const janela = Number(lerConfig().janelaCopilot) || 128000;
+    return { tokens: 0, janela, pct: 0, modelo: 'copilot', ultimo: ultimo || st.mtimeMs, estimado: false };
+  }
   let base = 0;
   try { base = JSON.parse(fs.readFileSync(ARQ_COMPACT, 'utf8'))[transcript] || 0; } catch {}
-  const st = fs.statSync(transcript);
-  if (st.size < base) base = 0; // transcript novo/reescrito
+  if (st.size < base) base = 0;
   const tokens = Math.round((st.size - base) / 4);
   if (!tokens) return null;
   const janela = Number(lerConfig().janelaCopilot) || 128000;
-  return { tokens, janela, pct: (tokens / janela) * 100, modelo: 'copilot', ultimo: st.mtimeMs, estimado: true };
+  return { tokens, janela, pct: (tokens / janela) * 100, modelo: 'copilot', ultimo: ultimo || st.mtimeMs, estimado: true };
 }
 
-module.exports = { CLAUDE_DIR, ESTADO_DIR, sessaoAtual, ehCopilot, usoDoCopilot, usoDoTranscript, usoDaConta, avisarLimites, agendarRenovacao, toast, lerConfig, salvarConfig, LIMITES, LIMITE_USO };
+// Uso da conta GitHub Copilot (plano Business/Enterprise): le creditos gastos via `gh api /copilot_internal/user`.
+// Cache de 60 s para nao chamar o gh a cada 5 s.
+const CACHE_COPILOT_USO = path.join(ESTADO_DIR, 'uso-copilot.json');
+function usoDoCopilotConta(maxIdadeMs = 60000) {
+  let cache = null;
+  try {
+    cache = JSON.parse(fs.readFileSync(CACHE_COPILOT_USO, 'utf8'));
+    if (Date.now() - cache.em < maxIdadeMs) return cache.dados;
+  } catch {}
+  try {
+    const res = spawnSync('gh', ['api', '/copilot_internal/user'], {
+      encoding: 'utf8',
+      windowsHide: true,
+      timeout: 6000,
+    });
+    if (res.status !== 0 || !res.stdout) throw new Error(res.stderr || 'gh falhou');
+    const j = JSON.parse(res.stdout);
+    const p = j.quota_snapshots && j.quota_snapshots.premium_interactions;
+    if (!p) throw new Error('sem premium_interactions');
+    const total = Number(p.entitlement) || 0;
+    const gastos = Number(p.credits_used) || 0;
+    const restantes = Number(p.remaining ?? p.quota_remaining) || Math.max(0, total - gastos);
+    const pct = total > 0 ? (gastos / total) * 100 : (typeof p.percent_remaining === 'number' ? 100 - p.percent_remaining : 0);
+    const dados = {
+      plano: j.copilot_plan || 'business',
+      gastos,
+      total,
+      restantes,
+      pct,
+      renova: j.quota_reset_date_utc || j.quota_reset_date || null,
+    };
+    fs.mkdirSync(ESTADO_DIR, { recursive: true });
+    fs.writeFileSync(CACHE_COPILOT_USO, JSON.stringify({ em: Date.now(), dados }));
+    return dados;
+  } catch (e) {
+    if (cache) return cache.dados;
+    return null;
+  }
+}
+
+module.exports = { CLAUDE_DIR, ESTADO_DIR, sessaoAtual, ehCopilot, usoDoCopilot, usoDoCopilotConta, usoDoTranscript, usoDaConta, avisarLimites, agendarRenovacao, toast, lerConfig, salvarConfig, LIMITES, LIMITE_USO };
 
 let entrada = '';
 if (require.main !== module) {
