@@ -1,7 +1,7 @@
 {
   "name": "claude-tank",
   "productName": "Tanque do Claude",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "description": "Monitor do contexto e dos limites do Claude Code, com o Clawd no tanque.",
   "author": "luizxvk",
   "license": "MIT",

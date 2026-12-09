@@ -29,13 +29,71 @@ function lerConfig() {
       tema: 'sistema',
       iniciarComWindows: false,
       fecharMinimiza: false,
+      janela: 0,
       ...JSON.parse(fs.readFileSync(CONFIG, 'utf8')),
     };
   } catch {
-    return { avisarClaude: true, tema: 'sistema', iniciarComWindows: false, fecharMinimiza: false };
+    return { avisarClaude: true, tema: 'sistema', iniciarComWindows: false, fecharMinimiza: false, janela: 0 };
   }
 }
-function salvarConfig(c) { fs.writeFileSync(CONFIG, JSON.stringify(c, null, 2)); }
+function salvarConfig(c) {
+  fs.mkdirSync(path.dirname(CONFIG), { recursive: true });
+  fs.writeFileSync(CONFIG, JSON.stringify(c, null, 2));
+}
+
+function parseJanela(v) {
+  if (typeof v === 'number' && Number.isFinite(v) && v >= 50000) return Math.round(v);
+  if (typeof v !== 'string') return 0;
+  const s = v.trim().toLowerCase();
+  if (!s) return 0;
+  const m = s.match(/^(\d+(?:\.\d+)?)\s*([km])?$/);
+  if (!m) return 0;
+  const n = Number(m[1]);
+  if (!Number.isFinite(n) || n <= 0) return 0;
+  const mult = m[2] === 'm' ? 1000000 : m[2] === 'k' ? 1000 : 1;
+  const res = Math.round(n * mult);
+  return res >= 50000 ? res : 0;
+}
+
+function janelaDoSufixoModelo(modelo) {
+  if (!modelo) return 0;
+  const m = String(modelo).match(/\[(\d+(?:\.\d+)?[km])\]/i);
+  return m ? parseJanela(m[1]) : 0;
+}
+
+function janelaDoClaudeSettings(cwd) {
+  const candidatos = [];
+  if (cwd) {
+    candidatos.push(path.join(cwd, '.claude', 'settings.local.json'));
+    candidatos.push(path.join(cwd, '.claude', 'settings.json'));
+  }
+  candidatos.push(path.join(CLAUDE_DIR, 'settings.local.json'));
+  candidatos.push(path.join(CLAUDE_DIR, 'settings.json'));
+
+  for (const arq of candidatos) {
+    let j;
+    try { j = JSON.parse(fs.readFileSync(arq, 'utf8')); } catch { continue; }
+    if (!j || typeof j !== 'object') continue;
+    const env = (j.env && typeof j.env === 'object') ? j.env : {};
+    for (const v of [
+      env.CLAUDE_CTX_WINDOW,
+      env.CLAUDE_CODE_MAX_CONTEXT,
+      env.ANTHROPIC_MAX_CONTEXT,
+      env.CLAUDE_CONTEXT_WINDOW,
+      j.contextWindow,
+      j.maxContextTokens,
+      j.contextLimit,
+    ]) {
+      const p = parseJanela(v);
+      if (p) return p;
+    }
+    for (const m of [env.ANTHROPIC_MODEL, j.model]) {
+      const p = janelaDoSufixoModelo(m);
+      if (p) return p;
+    }
+  }
+  return 0;
+}
 
 function usoDoTranscript(arquivo) {
   // le so o fim do arquivo: a ultima resposta da conversa principal tem o tamanho atual do contexto
@@ -46,17 +104,21 @@ function usoDoTranscript(arquivo) {
   fs.readSync(fd, buf, 0, ler, tam - ler);
   fs.closeSync(fd);
 
-  const linhas = buf.toString('utf8').split('\n');
+  const texto = buf.toString('utf8');
+  const linhas = texto.split('\n');
   // ultima atividade de verdade (o mtime do arquivo nao serve: varios transcripts ganham o mesmo mtime)
   let ultimo = 0;
   for (let i = linhas.length - 1; i >= 0 && !ultimo; i--) {
     const m = linhas[i].match(/"timestamp":"([^"]+)"/);
     if (m) ultimo = Date.parse(m[1]) || 0;
   }
-  const ep = buf.toString('utf8').match(/"entrypoint":"([^"]+)"/);
+  const ep = texto.match(/"entrypoint":"([^"]+)"/);
   const entrypoint = ep ? ep[1] : '';
+  const cwdMatch = texto.match(/"cwd":"((?:[^"\\]|\\.)+)"/);
+  let cwd = '';
+  if (cwdMatch) { try { cwd = JSON.parse(`"${cwdMatch[1]}"`); } catch {} }
   // compactacao automatica no trecho lido: ensina o tamanho real da janela
-  for (const m of buf.toString('utf8').matchAll(/"trigger":"auto","preTokens":(\d+)/g)) aprenderJanela(Number(m[1]));
+  for (const m of texto.matchAll(/"trigger":"auto","preTokens":(\d+)/g)) aprenderJanela(Number(m[1]));
 
   for (let i = linhas.length - 1; i >= 0; i--) {
     const l = linhas[i];
@@ -68,19 +130,19 @@ function usoDoTranscript(arquivo) {
     const tokens = (u.input_tokens || 0) + (u.cache_read_input_tokens || 0) + (u.cache_creation_input_tokens || 0);
     if (!tokens) continue;
     const modelo = String(j.message.model || '');
-    const janela = janelaDe(modelo, tokens);
+    const janela = janelaDe(modelo, tokens, cwd);
     return { tokens, janela, pct: (tokens / janela) * 100, modelo, ultimo, entrypoint };
   }
-  if (buf.toString('utf8').includes('"type":"user"')) {
-    return { tokens: 0, janela: janelaDe('', 0), pct: 0, modelo: '', ultimo: ultimo || fs.statSync(arquivo).mtimeMs, entrypoint };
+  if (texto.includes('"type":"user"')) {
+    return { tokens: 0, janela: janelaDe('', 0, cwd), pct: 0, modelo: '', ultimo: ultimo || fs.statSync(arquivo).mtimeMs, entrypoint };
   }
   return null;
 }
 
-// Janela util = ate onde o Claude Code deixa o chat crescer antes de compactar sozinho.
-// O Opus 5.x anuncia 1M, mas aqui ele compacta sozinho entre ~300k e ~370k: com 1M o aviso
-// de 65% (650k) nunca chegava. Ordem: CLAUDE_CTX_WINDOW > "janela" no tanque-config >
-// aprendido das compactacoes automaticas > 400k (Opus 5.x/Fable) / 200k (resto).
+// Janela util: respeita janela personalizada antes de qualquer heuristica.
+// Ordem: CLAUDE_CTX_WINDOW > "janela" no tanque-config > sufixo explicito no modelo (ex: [1m]) >
+// settings.json/settings.local.json do Claude Code > aprendido das compactacoes automaticas >
+// 400k (Opus 5.x/Fable) / 200k (resto).
 const ARQ_JANELA = path.join(ESTADO_DIR, 'janela.json');
 function aprenderJanela(preTokens) {
   if (!(preTokens > 100000)) return;
@@ -89,13 +151,17 @@ function aprenderJanela(preTokens) {
   if ((j.maxAuto || 0) >= preTokens) return;
   try { fs.mkdirSync(ESTADO_DIR, { recursive: true }); fs.writeFileSync(ARQ_JANELA, JSON.stringify({ maxAuto: preTokens })); } catch {}
 }
-function janelaDe(modelo, tokens) {
+function janelaDe(modelo, tokens, cwd = '') {
   if (JANELA_FIXA) return JANELA_FIXA;
-  const cfg = Number(lerConfig().janela);
+  const cfg = parseJanela(lerConfig().janela);
   if (cfg) return cfg;
+  const doModelo = janelaDoSufixoModelo(modelo);
+  if (doModelo) return doModelo;
+  const doSettings = janelaDoClaudeSettings(cwd);
+  if (doSettings) return doSettings;
   let aprendida = 0;
   try { aprendida = JSON.parse(fs.readFileSync(ARQ_JANELA, 'utf8')).maxAuto || 0; } catch {}
-  const grande = /\[1m\]|opus-5|fable/i.test(modelo);
+  const grande = /opus-5|fable/i.test(modelo);
   let janela = !grande ? 200000 : aprendida ? Math.ceil(aprendida / 0.95 / 10000) * 10000 : 400000;
   if (tokens > janela) janela = 1000000; // passou da janela sem compactar: e' a de 1M mesmo
   return janela;
@@ -285,13 +351,13 @@ function main(entrada) {
   return saida;
 }
 
-// Sessao ativa = a ultima que mandou evento de hook (o usuario esta nela agora).
+// Sessao ativa = a escolhida manualmente no app ou a ultima que mandou evento de hook.
 const ARQ_ATUAL = path.join(ESTADO_DIR, 'atual.json');
+const TRAVA_MANUAL_MS = 30 * 60 * 1000;
 function marcarAtual(info) {
   try {
     fs.mkdirSync(ESTADO_DIR, { recursive: true });
-    fs.writeFileSync(ARQ_ATUAL, JSON.stringify({ ...info, em: Date.now() }));
-    if (info.origem === 'copilot') { // o app lista as sessoes do Copilot por aqui
+    if (info.origem === 'copilot' && info.sessionId) { // o app lista as sessoes do Copilot por aqui
       const arq = path.join(ESTADO_DIR, 'copilot.json');
       let l = {};
       try { l = JSON.parse(fs.readFileSync(arq, 'utf8')); } catch {}
@@ -299,7 +365,29 @@ function marcarAtual(info) {
       for (const [k, v] of Object.entries(l)) if (Date.now() - v.em > 24 * 3600e3) delete l[k];
       fs.writeFileSync(arq, JSON.stringify(l));
     }
+    const anterior = sessaoAtual();
+    const ehPromptUsuario = /^(UserPromptSubmit|userPromptSubmitted)$/i.test(info.evento || '');
+    const travadaManual = anterior && anterior.manual && anterior.sessionId !== info.sessionId
+      && (Date.now() - (anterior.em || 0) < TRAVA_MANUAL_MS);
+    if (!info.manual && travadaManual && !ehPromptUsuario) {
+      return;
+    }
+    const manterManual = !!(info.manual || (anterior && anterior.manual && anterior.sessionId === info.sessionId && !ehPromptUsuario));
+    fs.writeFileSync(ARQ_ATUAL, JSON.stringify({ ...info, manual: manterManual, em: Date.now() }));
   } catch {}
+}
+function selecionarSessaoAtiva({ origem, sessionId, transcript, cwd }) {
+  if (!sessionId || !origem) return null;
+  const info = {
+    origem: origem === 'copilot' ? 'copilot' : 'claude',
+    sessionId: String(sessionId),
+    transcript: transcript || '',
+    cwd: cwd || '',
+    evento: 'Manual',
+    manual: true,
+  };
+  marcarAtual(info);
+  return sessaoAtual();
 }
 function sessaoAtual() {
   try { return JSON.parse(fs.readFileSync(ARQ_ATUAL, 'utf8')); } catch { return null; }
@@ -423,7 +511,7 @@ function usoDoCopilotConta(maxIdadeMs = 60000) {
   }
 }
 
-module.exports = { CLAUDE_DIR, ESTADO_DIR, sessaoAtual, ehCopilot, usoDoCopilot, usoDoCopilotConta, usoDoTranscript, usoDaConta, avisarLimites, agendarRenovacao, toast, lerConfig, salvarConfig, LIMITES, LIMITE_USO };
+module.exports = { CLAUDE_DIR, ESTADO_DIR, sessaoAtual, marcarAtual, selecionarSessaoAtiva, janelaDe, parseJanela, ehCopilot, usoDoCopilot, usoDoCopilotConta, usoDoTranscript, usoDaConta, avisarLimites, agendarRenovacao, toast, lerConfig, salvarConfig, LIMITES, LIMITE_USO };
 
 let entrada = '';
 if (require.main !== module) {

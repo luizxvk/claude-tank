@@ -55,6 +55,67 @@
   }
   main { width: 100%; max-width: 430px; display: flex; flex-direction: column; gap: 24px; }
 
+  /* pills de provedores (Claude / Copilot) + gaveta de conversas */
+  .provedores { display: flex; flex-direction: column; gap: 10px; margin-bottom: -6px; }
+  .provedores-bar { display: flex; flex-wrap: wrap; gap: 8px; }
+  .pill-prov {
+    display: inline-flex; align-items: center; gap: 7px; padding: 6px 12px 6px 10px;
+    border-radius: 999px; background: var(--superficie); color: var(--apagado);
+    font: inherit; font-size: 13px; font-weight: 600; border: 1px solid var(--borda);
+    cursor: pointer; transition: border-color .15s ease-out, color .15s ease-out, background-color .15s ease-out, transform .1s ease-out;
+  }
+  .pill-prov:hover { color: var(--tinta); border-color: var(--apagado); }
+  .pill-prov:active { transform: scale(.97); }
+  .pill-prov:focus-visible { outline: 2px solid var(--laranja); outline-offset: 2px; }
+  .pill-prov .dot { width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--borda); }
+  .pill-prov.claude .dot { background: #d97757; }
+  .pill-prov.copilot .dot { background: #8957e5; }
+  .pill-prov .qtd {
+    font-size: 11.5px; font-weight: 600; font-variant-numeric: tabular-nums;
+    padding: 1px 6px; border-radius: 999px; background: var(--fundo); color: var(--apagado);
+  }
+  .pill-prov .seta { font-size: 10px; opacity: .7; transition: transform .18s ease-out; }
+  .pill-prov[aria-expanded="true"] .seta { transform: rotate(180deg); }
+  .pill-prov.ativa { color: var(--tinta); border-color: #d97757; box-shadow: 0 0 0 1px rgba(217,119,87,.25); }
+  .pill-prov.ativa .qtd { color: var(--tinta); }
+  .pill-prov.copilot.ativa { border-color: #8957e5; box-shadow: 0 0 0 1px rgba(137,87,229,.28); }
+
+  .gaveta {
+    background: var(--superficie); border: 1px solid var(--borda); border-radius: 14px;
+    padding: 10px; display: flex; flex-direction: column; gap: 6px;
+  }
+  .gaveta[hidden] { display: none; }
+  .gaveta-topo { display: flex; align-items: center; justify-content: space-between; padding: 2px 4px 4px; }
+  .gaveta-topo span { font-size: 12.5px; font-weight: 600; color: var(--apagado); }
+  .gaveta-fechar {
+    font: inherit; font-size: 12px; color: var(--apagado); background: none; border: 0;
+    padding: 2px 6px; border-radius: 6px; cursor: pointer;
+  }
+  .gaveta-fechar:hover { color: var(--tinta); background: var(--fundo); }
+  .gaveta-lista { display: flex; flex-direction: column; gap: 4px; max-height: 240px; overflow-y: auto; }
+  .gaveta-vazio { font-size: 13px; color: var(--apagado); padding: 8px 6px; }
+  .item-conversa {
+    width: 100%; text-align: left; font: inherit; color: var(--tinta);
+    background: var(--fundo); border: 1px solid transparent; border-radius: 10px;
+    padding: 9px 11px; cursor: pointer;
+    display: grid; grid-template-columns: 1fr auto; column-gap: 10px; row-gap: 2px;
+    transition: border-color .15s ease-out, background-color .15s ease-out;
+  }
+  .item-conversa:hover { border-color: var(--borda); }
+  .item-conversa:focus-visible { outline: 2px solid var(--laranja); outline-offset: 2px; }
+  .item-conversa.ativa { border-color: var(--laranja); }
+  .item-conversa .titulo-row { display: flex; align-items: center; gap: 6px; min-width: 0; }
+  .item-conversa .assunto { font-family: Lora, Georgia, serif; font-size: 14.5px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .item-conversa .badge {
+    flex: none; font-size: 10.5px; font-weight: 600; padding: 1px 6px; border-radius: 999px;
+    background: var(--superficie); color: var(--apagado); border: 1px solid var(--borda);
+  }
+  .item-conversa .badge.ativa { color: var(--laranja); border-color: var(--laranja); }
+  .item-conversa .badge.aberta { color: #788c5d; border-color: rgba(120,140,93,.5); }
+  .item-conversa b { font-size: 14px; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .item-conversa.alto b { color: var(--perigo); }
+  .item-conversa .meta { grid-column: 1 / -1; font-size: 12px; color: var(--apagado); }
+
   /* chat atual: tanque com o Clawd boiando */
   .principal { display: grid; grid-template-columns: 118px 1fr; gap: 20px; }
   .tanque {
@@ -202,6 +263,8 @@
     display: inline-grid; grid-template-columns: repeat(3, 1fr); gap: 3px; padding: 3px;
     border-radius: 10px; background: var(--fundo); border: 1px solid var(--borda);
   }
+  .segmento.segmento-4 { grid-template-columns: repeat(4, 1fr); }
+  .segmento.segmento-4 button { padding: 6px 8px; }
   .segmento button {
     font: inherit; font-size: 12.5px; font-weight: 500; color: var(--apagado);
     background: transparent; border: 0; border-radius: 7px; padding: 6px 10px; cursor: pointer;
@@ -264,7 +327,13 @@
 
   .outras h2 { font-size: 13.5px; font-weight: 600; color: var(--apagado); padding-bottom: 6px; }
   .outras ul { list-style: none; padding: 0; border-top: 1px solid var(--borda); }
-  .outras li { display: grid; grid-template-columns: 1fr auto; column-gap: 10px; padding: 10px 0; border-bottom: 1px solid var(--borda); }
+  .outras li {
+    display: grid; grid-template-columns: 1fr auto; column-gap: 10px; padding: 10px 6px;
+    border-bottom: 1px solid var(--borda); cursor: pointer; border-radius: 8px;
+    transition: background-color .15s ease-out;
+  }
+  .outras li:hover { background: var(--superficie); }
+  .outras li:focus-visible { outline: 2px solid var(--laranja); outline-offset: -2px; }
   .outras .assunto { font-family: Lora, Georgia, serif; font-size: 15.5px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .outras .meta { grid-column: 1 / -1; font-size: 12.5px; color: var(--apagado); }
   .outras li b { font-size: 15px; font-weight: 600; font-variant-numeric: tabular-nums; }
@@ -276,6 +345,30 @@
 </head>
 <body>
 <main>
+  <section class="provedores" aria-label="Seções de conversas">
+    <div class="provedores-bar">
+      <button type="button" class="pill-prov claude" id="pill-claude" data-prov="claude" aria-expanded="false">
+        <span class="dot" aria-hidden="true"></span>
+        <span>Claude</span>
+        <span class="qtd" id="qtd-claude">0</span>
+        <span class="seta" aria-hidden="true">▾</span>
+      </button>
+      <button type="button" class="pill-prov copilot" id="pill-copilot" data-prov="copilot" aria-expanded="false">
+        <span class="dot" aria-hidden="true"></span>
+        <span>Copilot</span>
+        <span class="qtd" id="qtd-copilot">0</span>
+        <span class="seta" aria-hidden="true">▾</span>
+      </button>
+    </div>
+    <div class="gaveta" id="gaveta" hidden>
+      <div class="gaveta-topo">
+        <span id="gaveta-titulo">Conversas</span>
+        <button type="button" class="gaveta-fechar" id="gaveta-fechar" aria-label="Fechar lista">Fechar</button>
+      </div>
+      <div class="gaveta-lista" id="gaveta-lista"></div>
+    </div>
+  </section>
+
   <section class="principal" id="chat">
     <div class="tanque" id="tanque" aria-hidden="true">
       <div class="nivel" id="nivel"></div>
@@ -356,6 +449,21 @@
           <button type="button" data-tema="sistema" aria-pressed="true">Auto</button>
           <button type="button" data-tema="claro" aria-pressed="false">Claro</button>
           <button type="button" data-tema="escuro" aria-pressed="false">Escuro</button>
+        </div>
+      </div>
+
+      <div class="divisor"></div>
+
+      <div class="tema-row">
+        <div>
+          <strong>Contexto do Claude</strong>
+          <small id="janela-desc">Automático (lê do Claude Code)</small>
+        </div>
+        <div class="segmento segmento-4" id="janela-seg" role="group" aria-label="Janela de contexto do Claude">
+          <button type="button" data-janela="0" aria-pressed="true">Auto</button>
+          <button type="button" data-janela="200000" aria-pressed="false">200k</button>
+          <button type="button" data-janela="400000" aria-pressed="false">400k</button>
+          <button type="button" data-janela="1000000" aria-pressed="false">1M</button>
         </div>
       </div>
 
@@ -460,6 +568,75 @@
       btn.setAttribute('aria-pressed', String(btn.dataset.tema === t));
     }
   }
+  function aplicarJanela(janela, sessaoClaude) {
+    const j = Number(janela) || 0;
+    for (const btn of $('janela-seg').querySelectorAll('button')) {
+      btn.setAttribute('aria-pressed', String(Number(btn.dataset.janela) === j));
+    }
+    if (j > 0) {
+      $('janela-desc').textContent = `Personalizado: ${tokens(j)} tokens`;
+    } else if (sessaoClaude && sessaoClaude.janela) {
+      $('janela-desc').textContent = `Automático (atual: ${tokens(sessaoClaude.janela)})`;
+    } else {
+      $('janela-desc').textContent = 'Automático (lê do Claude Code)';
+    }
+  }
+
+  let ultimasSessoes = [];
+  let alertaAtual = 65;
+  let gavetaOrigem = null;
+
+  function renderizarProvedores(sessoes, alerta) {
+    ultimasSessoes = sessoes || [];
+    alertaAtual = alerta;
+    const ativa = ultimasSessoes[0];
+    const claude = ultimasSessoes.filter(x => x.origem === 'claude');
+    const copilot = ultimasSessoes.filter(x => x.origem === 'copilot');
+    $('qtd-claude').textContent = String(claude.length);
+    $('qtd-copilot').textContent = String(copilot.length);
+    $('pill-claude').classList.toggle('ativa', !!(ativa && ativa.origem === 'claude'));
+    $('pill-copilot').classList.toggle('ativa', !!(ativa && ativa.origem === 'copilot'));
+    $('pill-claude').setAttribute('aria-expanded', String(gavetaOrigem === 'claude'));
+    $('pill-copilot').setAttribute('aria-expanded', String(gavetaOrigem === 'copilot'));
+    renderizarGaveta();
+  }
+
+  function renderizarGaveta() {
+    if (!gavetaOrigem) { $('gaveta').hidden = true; return; }
+    $('gaveta').hidden = false;
+    const itens = ultimasSessoes.filter(x => x.origem === gavetaOrigem);
+    const nome = gavetaOrigem === 'copilot' ? 'Copilot' : 'Claude';
+    $('gaveta-titulo').textContent = `Conversas do ${nome} (${itens.length})`;
+    if (!itens.length) {
+      $('gaveta-lista').innerHTML = `<div class="gaveta-vazio">Nenhuma conversa do ${nome} nas últimas 6 horas.</div>`;
+      return;
+    }
+    $('gaveta-lista').innerHTML = itens.map(o => {
+      const badge = o.atual
+        ? '<span class="badge ativa">Ativa</span>'
+        : (o.aberta ? '<span class="badge aberta">Aberta</span>' : '');
+      return `<button type="button" class="item-conversa ${o.atual ? 'ativa' : ''} ${o.pct >= alertaAtual ? 'alto' : ''}" data-sid="${esc(o.sessionId)}">
+        <span class="titulo-row"><span class="assunto">${esc(o.assunto)}</span>${badge}</span>
+        <b>${Math.round(o.pct)}%</b>
+        <span class="meta">${esc(o.projeto)} · ${tokens(o.tokens)}/${tokens(o.janela)} · ${atras(o.mtime)}</span>
+      </button>`;
+    }).join('');
+  }
+
+  async function ativarPorId(sessionId) {
+    const alvo = ultimasSessoes.find(x => x.sessionId === sessionId);
+    if (!alvo || !window.tanque.ativar) return;
+    await window.tanque.ativar({
+      origem: alvo.origem,
+      sessionId: alvo.sessionId,
+      arquivo: alvo.arquivo,
+      cwd: alvo.cwd,
+      assunto: alvo.assunto,
+    });
+    gavetaOrigem = null;
+    await atualizar();
+  }
+
   function mostrarCreditosCopilot(u, limite) {
     const el = $('m-copilot');
     if (!u) {
@@ -513,6 +690,7 @@
     }
 
     const s = d.sessoes[0];
+    renderizarProvedores(d.sessoes, alerta);
     if (s) {
       const p = Math.min(100, s.pct);
       humor = Clawd.humor(p);
@@ -552,16 +730,17 @@
     dicasDaVez = montarDicas(s, ehCopilot ? null : d.ritmo);
     if (!dicaMostrada || origemAnterior !== origemDica) { dicaIdx = -1; proximaDica(); }
 
-    const outros = d.sessoes.slice(1);
+    const outros = d.sessoes.slice(1, 6);
     $('outras').hidden = !outros.length;
     $('lista').innerHTML = outros.map(o =>
-      `<li class="${o.pct >= alerta ? 'alto' : ''}">
+      `<li class="${o.pct >= alerta ? 'alto' : ''}" data-sid="${esc(o.sessionId)}" tabindex="0" role="button" title="Clique para tornar esta conversa ativa">
         <span class="assunto">${esc(o.assunto)}${o.origem === 'copilot' ? '<span class="origem copilot">Copilot</span>' : ''}</span><b>${Math.round(o.pct)}%</b>
-        <span class="meta">${tokens(o.total)} gastos · ${o.projeto} · ${atras(o.mtime)}</span>
+        <span class="meta">${tokens(o.total)} gastos · ${esc(o.projeto)} · ${atras(o.mtime)}</span>
       </li>`
     ).join('');
 
     aplicarTema(d.config.tema);
+    aplicarJanela(d.config.janela, d.sessoes.find(x => x.origem === 'claude'));
     $('avisar').checked = !!d.config.avisarClaude;
     $('iniciar-win').checked = !!d.config.iniciarComWindows;
     $('fechar-minimiza').checked = !!d.config.fecharMinimiza;
@@ -689,11 +868,47 @@
   $('dica-proxima').addEventListener('click', proximaDica);
   setInterval(proximaDica, 20000);
 
+  $('pill-claude').addEventListener('click', () => {
+    gavetaOrigem = gavetaOrigem === 'claude' ? null : 'claude';
+    renderizarProvedores(ultimasSessoes, alertaAtual);
+  });
+  $('pill-copilot').addEventListener('click', () => {
+    gavetaOrigem = gavetaOrigem === 'copilot' ? null : 'copilot';
+    renderizarProvedores(ultimasSessoes, alertaAtual);
+  });
+  $('gaveta-fechar').addEventListener('click', () => {
+    gavetaOrigem = null;
+    renderizarProvedores(ultimasSessoes, alertaAtual);
+  });
+  $('gaveta-lista').addEventListener('click', e => {
+    const btn = e.target.closest('button[data-sid]');
+    if (btn) ativarPorId(btn.dataset.sid);
+  });
+  $('lista').addEventListener('click', e => {
+    const li = e.target.closest('li[data-sid]');
+    if (li) ativarPorId(li.dataset.sid);
+  });
+  $('lista').addEventListener('keydown', e => {
+    if (e.key !== 'Enter' && e.key !== ' ') return;
+    const li = e.target.closest('li[data-sid]');
+    if (!li) return;
+    e.preventDefault();
+    ativarPorId(li.dataset.sid);
+  });
+
   $('tema-seg').addEventListener('click', async e => {
     const btn = e.target.closest('button[data-tema]');
     if (!btn) return;
     aplicarTema(btn.dataset.tema);
     await window.tanque.config({ tema: btn.dataset.tema });
+  });
+  $('janela-seg').addEventListener('click', async e => {
+    const btn = e.target.closest('button[data-janela]');
+    if (!btn) return;
+    const janela = Number(btn.dataset.janela) || 0;
+    aplicarJanela(janela, ultimasSessoes.find(x => x.origem === 'claude'));
+    await window.tanque.config({ janela });
+    await atualizar();
   });
   $('avisar').addEventListener('change', e => window.tanque.config({ avisarClaude: e.target.checked }));
   $('iniciar-win').addEventListener('change', e => window.tanque.config({ iniciarComWindows: e.target.checked }));

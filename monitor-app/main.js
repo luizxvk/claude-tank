@@ -5,10 +5,12 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { app, BrowserWindow, ipcMain, nativeImage, nativeTheme, Tray, Menu } = require('electron');
-const { CLAUDE_DIR, ESTADO_DIR, sessaoAtual, usoDoCopilot, usoDoCopilotConta, usoDoTranscript, usoDaConta, lerConfig, salvarConfig, agendarRenovacao, LIMITES, LIMITE_USO } = require('../context-alert.js');
+const { CLAUDE_DIR, ESTADO_DIR, sessaoAtual, selecionarSessaoAtiva, usoDoCopilot, usoDoCopilotConta, usoDoTranscript, usoDaConta, lerConfig, salvarConfig, agendarRenovacao, LIMITES, LIMITE_USO } = require('../context-alert.js');
 const Clawd = require('../clawd.js');
 
 const PROJETOS = path.join(CLAUDE_DIR, 'projects');
+const COPILOT_HOME = process.env.COPILOT_HOME || path.join(os.homedir(), '.copilot');
+const COPILOT_SESSIONS = path.join(COPILOT_HOME, 'session-state');
 const RECENTE_MS = 6 * 60 * 60 * 1000;
 
 // onde o chat roda: o campo entrypoint do transcript diz se foi CLI, app ou IDE
@@ -84,27 +86,33 @@ function ritmoDaSessao(sessao) {
 }
 
 function sessoes() {
-  const lista = [];
-  for (const proj of fs.readdirSync(PROJETOS, { withFileTypes: true })) {
-    if (!proj.isDirectory()) continue;
-    const dir = path.join(PROJETOS, proj.name);
-    for (const f of fs.readdirSync(dir)) {
-      if (!f.endsWith('.jsonl')) continue;
-      const arq = path.join(dir, f);
-      const mtime = fs.statSync(arq).mtimeMs;
-      if (Date.now() - mtime > RECENTE_MS) continue;
-      const r = usoDoTranscript(arq);
-      if (!r) continue;
-      const nome = proj.name.replace(/^[a-zA-Z]--/, '').split('-').filter(Boolean).pop() || proj.name;
-      // "mtime" na tela = ultima mensagem de verdade (o mtime do arquivo engana: varios ficam iguais)
-      lista.push({ origem: 'claude', id: f.slice(0, 8), sessionId: f.slice(0, -6), arquivo: arq, projeto: nome,
-        ...r, ...resumoDoChat(arq, mtime), mtime: r.ultimo || mtime });
+  const claude = [];
+  if (fs.existsSync(PROJETOS)) {
+    for (const proj of fs.readdirSync(PROJETOS, { withFileTypes: true })) {
+      if (!proj.isDirectory()) continue;
+      const dir = path.join(PROJETOS, proj.name);
+      for (const f of fs.readdirSync(dir)) {
+        if (!f.endsWith('.jsonl')) continue;
+        const arq = path.join(dir, f);
+        const mtime = fs.statSync(arq).mtimeMs;
+        if (Date.now() - mtime > RECENTE_MS) continue;
+        const r = usoDoTranscript(arq);
+        if (!r) continue;
+        const nome = proj.name.replace(/^[a-zA-Z]--/, '').split('-').filter(Boolean).pop() || proj.name;
+        const ultimo = r.ultimo || mtime;
+        // "mtime" na tela = ultima mensagem de verdade (o mtime do arquivo engana: varios ficam iguais)
+        claude.push({ origem: 'claude', id: f.slice(0, 8), sessionId: f.slice(0, -6), arquivo: arq, projeto: nome,
+          aberta: Date.now() - ultimo < 20 * 60 * 1000,
+          ...r, ...resumoDoChat(arq, mtime), mtime: ultimo });
+      }
     }
   }
-  lista.push(...sessoesCopilot());
+  claude.sort((a, b) => b.mtime - a.mtime);
+  const copilot = sessoesCopilot().sort((a, b) => (b.aberta ? 1 : 0) - (a.aberta ? 1 : 0) || b.mtime - a.mtime);
+  const lista = [...claude.slice(0, 12), ...copilot.slice(0, 12)];
   lista.sort((a, b) => b.mtime - a.mtime);
 
-  // chat atual = o ultimo que mandou evento de hook (onde o usuario esta agora);
+  // chat atual = escolhido manualmente ou o ultimo que mandou evento de hook (onde o usuario esta agora);
   // sem isso, o de mensagem mais recente
   const atual = sessaoAtual();
   if (atual && Date.now() - atual.em < RECENTE_MS) {
@@ -112,7 +120,7 @@ function sessoes() {
     if (i > 0) lista.unshift(lista.splice(i, 1)[0]);
   }
   if (lista[0]) lista[0].atual = true;
-  return lista.slice(0, 6);
+  return lista;
 }
 
 // Copilot: as sessoes vem dos hooks dele; os tokens reais vem de session.usage_record no events.jsonl
@@ -168,19 +176,73 @@ function resumoCopilot(arq, mtime) {
   return r;
 }
 
+function lerWorkspaceCopilot(pasta) {
+  const arq = path.join(pasta, 'workspace.yaml');
+  let cwd = '', nome = '';
+  try {
+    const txt = fs.readFileSync(arq, 'utf8');
+    const mCwd = txt.match(/^cwd:\s*(.+)$/m);
+    if (mCwd) cwd = mCwd[1].trim().replace(/^["']|["']$/g, '');
+    const mNome = txt.match(/^name:\s*(.+)$/m);
+    if (mNome) {
+      let n = mNome[1].trim();
+      if (n.startsWith('"') && n.endsWith('"')) {
+        try { n = JSON.parse(n); } catch { n = n.slice(1, -1); }
+      }
+      nome = n.replace(/\s+/g, ' ').trim().slice(0, 60);
+    }
+  } catch {}
+  return { cwd, nome };
+}
+
+function sessaoCopilotAberta(pasta) {
+  try {
+    return fs.readdirSync(pasta).some(f => /^inuse\.\d+\.lock$/i.test(f));
+  } catch { return false; }
+}
+
 function sessoesCopilot() {
+  const mapa = new Map();
   let l = {};
   try { l = JSON.parse(fs.readFileSync(path.join(ESTADO_DIR, 'copilot.json'), 'utf8')); } catch {}
-  const r = [];
   for (const [id, v] of Object.entries(l)) {
-    if (Date.now() - v.em > RECENTE_MS || !v.transcript || !fs.existsSync(v.transcript)) continue;
+    if (!v || !v.transcript || !fs.existsSync(v.transcript)) continue;
+    const pasta = path.dirname(v.transcript);
+    const aberta = sessaoCopilotAberta(pasta);
+    if (!aberta && Date.now() - v.em > RECENTE_MS) continue;
+    mapa.set(id, { id, transcript: v.transcript, cwd: v.cwd || '', em: v.em || 0, aberta, nomeWs: '' });
+  }
+  if (fs.existsSync(COPILOT_SESSIONS)) {
+    for (const ent of fs.readdirSync(COPILOT_SESSIONS, { withFileTypes: true })) {
+      if (!ent.isDirectory() || ent.name.startsWith('.')) continue;
+      const pasta = path.join(COPILOT_SESSIONS, ent.name);
+      const transcript = path.join(pasta, 'events.jsonl');
+      if (!fs.existsSync(transcript)) continue;
+      const mtimeArq = fs.statSync(transcript).mtimeMs;
+      const aberta = sessaoCopilotAberta(pasta);
+      if (!aberta && Date.now() - mtimeArq > RECENTE_MS) continue;
+      const ws = lerWorkspaceCopilot(pasta);
+      const prev = mapa.get(ent.name);
+      mapa.set(ent.name, {
+        id: ent.name,
+        transcript,
+        cwd: (prev && prev.cwd) || ws.cwd || '',
+        em: Math.max((prev && prev.em) || 0, mtimeArq),
+        aberta: aberta || !!(prev && prev.aberta),
+        nomeWs: ws.nome || '',
+      });
+    }
+  }
+  const r = [];
+  for (const v of mapa.values()) {
     const u = usoDoCopilot(v.transcript);
     if (!u) continue;
     const mtimeArq = fs.statSync(v.transcript).mtimeMs;
     const res = resumoCopilot(v.transcript, mtimeArq);
     const projeto = path.basename(v.cwd || '') || 'Copilot';
-    r.push({ origem: 'copilot', id: id.slice(0, 8), sessionId: id, arquivo: v.transcript, projeto, ...u,
-      mtime: u.ultimo || v.em, assunto: res.assunto || `Copilot em ${projeto}`, total: res.total || u.tokens, cwd: v.cwd || '', onde: 'Copilot',
+    r.push({ origem: 'copilot', id: v.id.slice(0, 8), sessionId: v.id, arquivo: v.transcript, projeto, ...u,
+      aberta: !!v.aberta,
+      mtime: u.ultimo || v.em, assunto: res.assunto || v.nomeWs || `Copilot em ${projeto}`, total: res.total || u.tokens, cwd: v.cwd || '', onde: 'Copilot',
       skills: res.skills, obsidian: res.obsidian,
       graphify: !!v.cwd && fs.existsSync(path.join(v.cwd, 'graphify-out', 'graph.json')), graphifyUsado: res.graphifyUsado });
   }
@@ -234,6 +296,27 @@ ipcMain.handle('config', (_e, mudanca) => {
   salvarConfig(c);
   aplicarPreferenciasSistema(c);
   return c;
+});
+
+ipcMain.handle('ativar', async (_e, s) => {
+  const atual = selecionarSessaoAtiva({
+    origem: s && s.origem,
+    sessionId: s && s.sessionId,
+    transcript: (s && (s.arquivo || s.transcript)) || '',
+    cwd: (s && s.cwd) || '',
+  });
+  const cfg = lerConfig();
+  if (s && s.origem === 'claude' && cfg.retomar) {
+    let uso = null;
+    try { uso = await usoDaConta(); } catch {}
+    seguirChatAtual(cfg, {
+      sessionId: s.sessionId,
+      assunto: s.assunto || 'Chat sem título',
+      cwd: s.cwd || '',
+      arquivo: s.arquivo || s.transcript || '',
+    }, uso);
+  }
+  return { ok: !!atual, atual };
 });
 
 // "Retomar o chat atual": o alvo e' SEMPRE o chat atual, e a tarefa agendada
